@@ -97,7 +97,8 @@ function changed_lines($base_ref) {
 		}
 	}
 
-	return $changed;
+	// A file whose hunks only delete lines has nothing left to measure.
+	return array_filter($changed);
 }
 
 $changed = changed_lines($base_ref);
