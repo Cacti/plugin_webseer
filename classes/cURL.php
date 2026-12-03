@@ -196,7 +196,6 @@ class cURL {
 		curl_setopt_array($process, $options);
 
 		$return = curl_exec($process);
-		curl_close($process);
 
 		return $return;
 	}
@@ -344,8 +343,6 @@ class cURL {
 
 				break;
 		}
-
-		curl_close($process);
 
 		// If we have set a failed search string, then ignore the normal searches and only alert on it
 		if (($host['search_failed'] ?? '') != '' && $errnum > 0) {

@@ -120,12 +120,19 @@ final class WebseerE2eClient {
 
 		$http['header'] = $header;
 
-		$body = file_get_contents($this->base . $path, false, stream_context_create(['http' => $http]));
+		$stream = fopen($this->base . $path, 'rb', false, stream_context_create(['http' => $http]));
+		$body   = $stream === false ? false : stream_get_contents($stream);
+		// $http_response_header is deprecated in PHP 8.5 and http_get_last_response_headers() needs 8.4; stream metadata works on every version.
+		$response_headers = $stream === false ? [] : stream_get_meta_data($stream)['wrapper_data'];
+
+		if ($stream !== false) {
+			fclose($stream);
+		}
 
 		$status   = 0;
 		$location = '';
 
-		foreach ($http_response_header ?? [] as $line) {
+		foreach ($response_headers as $line) {
 			if (preg_match('#^HTTP/\S+ (\d+)#', $line, $m)) {
 				$status = (int) $m[1];
 			} elseif (stripos($line, 'Location:') === 0) {

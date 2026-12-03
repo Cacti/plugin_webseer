@@ -5,6 +5,7 @@ installation guidance and source-checked behavior.
 
 --- 3.3 ---
 
+* compat: Replace constructs deprecated in PHP 8.5 (`curl_close()`, and `$http_response_header` in the integration test client); the replacements also run on PHP 8.2
 * issue#103: Fix misspelled `'webeer'` gettext text domain to `'webseer'` for `'Log History'` tabs in `includes/functions.php` and add a test that every translation helper call passes the plugin text domain, and remove orphan `locales/LC_MESSAGES/ka.mo`
 * issue: Read `remote.php` request fields through Cacti's request helpers, bind the Proxies list filter and the notification contact ids as prepared-statement values, and shell-quote the script paths passed to `exec_background()`
 * dev: Run the CI poller with the shared runner group so RRD files and structured directories pass permission verification
