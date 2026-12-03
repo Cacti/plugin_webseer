@@ -282,24 +282,28 @@ function proxies() {
 		$rows = get_request_var('rows');
 	}
 
-	$sql_where = '';
+	$sql_where  = '';
+	$sql_params = [];
 
 	if (get_request_var('filter') != '') {
-		$sql_where .= ($sql_where == '' ? 'WHERE ' : ' AND ') . '(name LIKE ' . db_qstr('%' . get_request_var('filter') . '%') . ' OR hostname LIKE ' . db_qstr('%' . get_request_var('filter') . '%') . ')';
+		$sql_where .= ($sql_where == '' ? 'WHERE ' : ' AND ') . '(name LIKE ? OR hostname LIKE ?)';
+		$sql_params = array_fill(0, 2, '%' . get_request_var('filter') . '%');
 	}
 
 	$sql_order = get_order_string();
 	$sql_limit = ' LIMIT ' . ($rows * (get_request_var('page') - 1)) . ',' . $rows;
 
-	$result = db_fetch_assoc("SELECT *
+	$result = db_fetch_assoc_prepared("SELECT *
 		FROM plugin_webseer_proxies
 		$sql_where
 		$sql_order
-		$sql_limit");
+		$sql_limit",
+		$sql_params);
 
-	$total_rows = db_fetch_cell("SELECT COUNT(id)
+	$total_rows = db_fetch_cell_prepared("SELECT COUNT(id)
 		FROM plugin_webseer_proxies
-		$sql_where");
+		$sql_where",
+		$sql_params);
 
 	$display_text = [
 		'name' => [
