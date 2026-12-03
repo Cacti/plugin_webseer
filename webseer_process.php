@@ -26,7 +26,7 @@
 $dir = __DIR__;
 chdir($dir);
 
-if (strpos($dir, 'plugins') !== false) {
+if (str_contains($dir, 'plugins')) {
 	chdir('../../');
 }
 
@@ -607,7 +607,7 @@ function display_version() {
 
 	$info = plugin_webseer_version();
 
-	print 'Cacti Web Service Check Processor, Version ' . (isset($info['version']) ? $info['version'] : 'unknown') . ', ' . COPYRIGHT_YEARS . PHP_EOL;
+	print 'Cacti Web Service Check Processor, Version ' . ($info['version'] ?? 'unknown') . ', ' . COPYRIGHT_YEARS . PHP_EOL;
 }
 
 /**

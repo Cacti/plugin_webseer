@@ -28,7 +28,7 @@ ini_set('max_execution_time', '55');
 $dir = __DIR__;
 chdir($dir);
 
-if (strpos($dir, 'plugins') !== false) {
+if (str_contains($dir, 'plugins')) {
 	chdir('../../');
 }
 
@@ -296,7 +296,7 @@ function display_version() {
 
 	$info = plugin_webseer_version();
 
-	print 'Cacti Service Check Master Process, Version ' . (isset($info['version']) ? $info['version'] : 'unknown') . ', ' . COPYRIGHT_YEARS . "\n";
+	print 'Cacti Service Check Master Process, Version ' . ($info['version'] ?? 'unknown') . ', ' . COPYRIGHT_YEARS . "\n";
 }
 
 /**
