@@ -1,0 +1,632 @@
+<?php
+/*
+ +-------------------------------------------------------------------------+
+ | Copyright (C) 2004-2026 The Cacti Group                                 |
+ +-------------------------------------------------------------------------+
+ | Cacti: The Complete RRDtool-based Graphing Solution                     |
+ +-------------------------------------------------------------------------+
+*/
+
+/*
+ * tests/ ships inside the plugin directory, so this file must do nothing when
+ * a web server is asked for it, or when PHP runs it outside the test runner.
+ * It reads no request data and takes every setting from the environment.
+ */
+if (!function_exists('beforeAll')) {
+	if (PHP_SAPI !== 'cli') {
+		http_response_code(404);
+	}
+
+	exit;
+}
+
+/*
+ * End-to-end coverage against a running Cacti with this plugin installed:
+ * real logins and requests to webseer_proxies.php and remote.php, the real
+ * remote.php, webseer_process.php and poller_webseer.php scripts run as
+ * subprocesses, and the real database. It is skipped unless these
+ * environment variables are set:
+ *
+ *   WEBSEER_E2E_HOST     host and port the web server listens on
+ *   WEBSEER_E2E_SCHEME   scheme for that host, defaults to http
+ *   WEBSEER_E2E_DB_HOST  database host
+ *   WEBSEER_E2E_DB_NAME  database name
+ *   WEBSEER_E2E_DB_USER  database user
+ *   WEBSEER_E2E_DB_PASS  database password
+ *   WEBSEER_E2E_CACTI    Cacti root directory (for the scripts and cacti.log);
+ *                        defaults to two levels above the plugin
+ *
+ * The test empties the plugin_webseer_* tables, creates local users named
+ * e2e_ws_* and removes them again. Do not run it against a production
+ * installation.
+ */
+
+const WEBSEER_E2E_PASS = 'e2e-pass-1';
+
+/*
+ * Realm ids in user_auth_realm. The plugin realm id is 100 plus its row in
+ * plugin_realms.
+ */
+const WEBSEER_E2E_REALM_CONSOLE = 8;
+
+const WEBSEER_E2E_TABLES = [
+	'plugin_webseer_servers',
+	'plugin_webseer_servers_log',
+	'plugin_webseer_urls',
+	'plugin_webseer_urls_log',
+	'plugin_webseer_processes',
+	'plugin_webseer_contacts',
+	'plugin_webseer_proxies',
+];
+
+/**
+ * Reads the environment configuration for the end-to-end tests.
+ *
+ * @return array|null The settings, or null when the stack is not configured.
+ */
+function webseer_e2e_config(): ?array {
+	$host = getenv('WEBSEER_E2E_HOST');
+	$db   = getenv('WEBSEER_E2E_DB_NAME');
+
+	if ($host === false || $host === '' || $db === false || $db === '') {
+		return null;
+	}
+
+	return [
+		'base'  => (getenv('WEBSEER_E2E_SCHEME') ?: 'http') . '://' . $host,
+		'dsn'   => 'mysql:host=' . (getenv('WEBSEER_E2E_DB_HOST') ?: '127.0.0.1') . ';dbname=' . $db,
+		'user'  => (string) getenv('WEBSEER_E2E_DB_USER'),
+		'pass'  => (string) getenv('WEBSEER_E2E_DB_PASS'),
+		'cacti' => getenv('WEBSEER_E2E_CACTI') ?: dirname(__DIR__, 4),
+	];
+}
+
+/**
+ * Minimal cookie-keeping HTTP client; redirects are reported, not followed.
+ */
+final class WebseerE2eClient {
+	/** @var array<string, string> */
+	private array $cookies = [];
+
+	private string $base;
+
+	public function __construct(string $base) {
+		$this->base = $base;
+	}
+
+	/**
+	 * @param array<string, mixed> $fields
+	 *
+	 * @return array{status: int, location: string, body: string}
+	 */
+	public function request(string $method, string $path, array $fields = []): array {
+		$header = "User-Agent: webseer-e2e\r\n";
+
+		foreach ($this->cookies as $name => $value) {
+			$header .= "Cookie: $name=$value\r\n";
+		}
+
+		$http = [
+			'method'          => $method,
+			'ignore_errors'   => true,
+			'follow_location' => 0,
+			'timeout'         => 120,
+		];
+
+		if ($method === 'POST') {
+			$header .= "Content-Type: application/x-www-form-urlencoded\r\n";
+			$http['content'] = http_build_query($fields);
+		}
+
+		$http['header'] = $header;
+
+		$body = file_get_contents($this->base . $path, false, stream_context_create(['http' => $http]));
+
+		$status   = 0;
+		$location = '';
+
+		foreach ($http_response_header ?? [] as $line) {
+			if (preg_match('#^HTTP/\S+ (\d+)#', $line, $m)) {
+				$status = (int) $m[1];
+			} elseif (stripos($line, 'Location:') === 0) {
+				$location = trim(substr($line, 9));
+			} elseif (stripos($line, 'Set-Cookie:') === 0 && preg_match('/^Set-Cookie:\s*([^=;\s]+)=([^;]*)/i', $line, $m)) {
+				$this->cookies[$m[1]] = $m[2];
+			}
+		}
+
+		return ['status' => $status, 'location' => $location, 'body' => (string) $body];
+	}
+
+	public function login(string $user, string $pass): bool {
+		$page = $this->request('GET', '/index.php');
+
+		if (!preg_match('/name=.__csrf_magic. value="([^"]+)"/', $page['body'], $m)) {
+			return false;
+		}
+
+		$result = $this->request('POST', '/index.php', [
+			'__csrf_magic'   => $m[1],
+			'action'         => 'login',
+			'login_username' => $user,
+			'login_password' => $pass,
+		]);
+
+		return $result['status'] === 302;
+	}
+}
+
+// ------------------------------------------------------------------
+// database helpers
+// ------------------------------------------------------------------
+
+function webseer_e2e_db(): PDO {
+	static $pdo = null;
+
+	if ($pdo === null) {
+		$config = webseer_e2e_config();
+
+		$pdo = new PDO($config['dsn'], $config['user'], $config['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+	}
+
+	return $pdo;
+}
+
+function webseer_e2e_cell(string $sql, array $params = []) {
+	$stmt = webseer_e2e_db()->prepare($sql);
+	$stmt->execute($params);
+
+	return $stmt->fetchColumn();
+}
+
+function webseer_e2e_rows(string $sql, array $params = []): array {
+	$stmt = webseer_e2e_db()->prepare($sql);
+	$stmt->execute($params);
+
+	return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function webseer_e2e_exec(string $sql, array $params = []): void {
+	webseer_e2e_db()->prepare($sql)->execute($params);
+}
+
+function webseer_e2e_realm(string $file): int {
+	return 100 + (int) webseer_e2e_cell('SELECT id FROM plugin_realms WHERE file LIKE ?', ['%' . $file . '%']);
+}
+
+/**
+ * Creates (or recreates) a local user with exactly the given realms.
+ *
+ * @param int[] $realms
+ */
+function webseer_e2e_make_user(string $name, array $realms): int {
+	webseer_e2e_drop_user($name);
+
+	webseer_e2e_exec(
+		'INSERT INTO user_auth (username, password, realm, full_name, must_change_password, enabled, login_opts) VALUES (?, ?, 0, ?, ?, ?, 1)',
+		[$name, password_hash(WEBSEER_E2E_PASS, PASSWORD_DEFAULT), $name, '', 'on']
+	);
+
+	$id = (int) webseer_e2e_cell('SELECT id FROM user_auth WHERE username = ?', [$name]);
+
+	foreach ($realms as $realm) {
+		webseer_e2e_exec('INSERT INTO user_auth_realm (user_id, realm_id) VALUES (?, ?)', [$id, $realm]);
+	}
+
+	return $id;
+}
+
+function webseer_e2e_drop_user(string $name): void {
+	$id = (int) webseer_e2e_cell('SELECT id FROM user_auth WHERE username = ?', [$name]);
+
+	if ($id === 0) {
+		return;
+	}
+
+	foreach ([
+		'DELETE FROM user_auth_realm WHERE user_id = ?',
+		'DELETE FROM user_auth_perms WHERE user_id = ?',
+		'DELETE FROM settings_user WHERE user_id = ?',
+		'DELETE FROM user_auth WHERE id = ?',
+	] as $sql) {
+		webseer_e2e_exec($sql, [$id]);
+	}
+}
+
+function webseer_e2e_client(string $user): WebseerE2eClient {
+	static $clients = [];
+
+	if (!isset($clients[$user])) {
+		$client = new WebseerE2eClient(webseer_e2e_config()['base']);
+
+		expect($client->login($user, WEBSEER_E2E_PASS))->toBeTrue("login as $user failed");
+
+		$clients[$user] = $client;
+	}
+
+	return $clients[$user];
+}
+
+/**
+ * Sets a global setting for the scripts run by the test and remembers the
+ * original row so afterEach() can put it back.
+ */
+function webseer_e2e_setting(string $name, string $value): void {
+	if (!array_key_exists($name, $GLOBALS['__webseer_e2e_settings'])) {
+		$GLOBALS['__webseer_e2e_settings'][$name] = webseer_e2e_cell('SELECT value FROM settings WHERE name = ?', [$name]);
+	}
+
+	webseer_e2e_exec('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
+}
+
+/**
+ * Adds a service check row; columns not given keep a plain default.
+ *
+ * @param array<string, mixed> $fields
+ */
+function webseer_e2e_add_url(array $fields): int {
+	$row = array_merge([
+		'enabled'         => 'on',
+		'display_name'    => 'e2e-check',
+		'url'             => 'http://127.0.0.1:9/',
+		'search'          => '',
+		'search_maint'    => '',
+		'search_failed'   => '',
+		'notify_accounts' => '',
+		'notify_extra'    => '',
+	], $fields);
+
+	$columns = implode(', ', array_keys($row));
+	$marks   = implode(', ', array_fill(0, count($row), '?'));
+
+	webseer_e2e_exec("INSERT INTO plugin_webseer_urls ($columns) VALUES ($marks)", array_values($row));
+
+	return (int) webseer_e2e_db()->lastInsertId();
+}
+
+// ------------------------------------------------------------------
+// subprocess helpers
+// ------------------------------------------------------------------
+
+/**
+ * Runs a plugin script with the PHP CLI from the plugin directory, the way
+ * Cacti starts it.
+ *
+ * @param string[]             $args Already shell-quoted arguments.
+ * @param array<string,string> $env  Extra environment variables.
+ *
+ * @return array{status: int, output: string}
+ */
+function webseer_e2e_script(string $script, array $args = [], array $env = [], string $php_args = ''): array {
+	$dir     = webseer_e2e_config()['cacti'] . '/plugins/webseer';
+	$command = escapeshellarg(PHP_BINARY) . ' ' . $php_args . ' -q ' . escapeshellarg($script) . ' ' . implode(' ', $args) . ' 2>&1';
+
+	$process = proc_open($command, [1 => ['pipe', 'w']], $pipes, $dir, array_merge(getenv(), $env));
+	$output  = stream_get_contents($pipes[1]);
+
+	fclose($pipes[1]);
+
+	return ['status' => proc_close($process), 'output' => (string) $output];
+}
+
+/**
+ * Runs remote.php with the given fields delivered as a form POST would
+ * deliver them (see remote-request.php).
+ *
+ * @param array<string, mixed> $fields
+ *
+ * @return array{status: int, output: string}
+ */
+function webseer_e2e_remote(array $fields): array {
+	$prepend = webseer_e2e_config()['cacti'] . '/plugins/webseer/tests/Integration/remote-request.php';
+
+	return webseer_e2e_script(
+		'remote.php',
+		[],
+		['WEBSEER_E2E_POST' => http_build_query($fields)],
+		'-d auto_prepend_file=' . escapeshellarg($prepend)
+	);
+}
+
+// ------------------------------------------------------------------
+// cacti.log helpers
+// ------------------------------------------------------------------
+
+function webseer_e2e_log_file(): string {
+	return webseer_e2e_config()['cacti'] . '/log/cacti.log';
+}
+
+/**
+ * Returns the size of cacti.log, or null when it is missing or not writable
+ * by this process (the CI job makes it writable before the tests run).
+ */
+function webseer_e2e_log_size(): ?int {
+	$log = webseer_e2e_log_file();
+
+	clearstatcache();
+
+	return (is_file($log) && is_writable($log)) ? (int) filesize($log) : null;
+}
+
+/**
+ * Text added to cacti.log since the mark taken before the test.
+ */
+function webseer_e2e_log_since_mark(): string {
+	$mark = $GLOBALS['__webseer_e2e_log_mark'];
+
+	if ($mark === null) {
+		test()->markTestSkipped('cacti.log is not writable by the test process.');
+	}
+
+	return (string) file_get_contents(webseer_e2e_log_file(), false, null, $mark);
+}
+
+// ------------------------------------------------------------------
+// fixture
+// ------------------------------------------------------------------
+
+beforeAll(function () {
+	if (webseer_e2e_config() === null) {
+		return;
+	}
+
+	webseer_e2e_make_user('e2e_ws_admin', [webseer_e2e_realm('webseer_proxies.php'), WEBSEER_E2E_REALM_CONSOLE]);
+	webseer_e2e_make_user('e2e_ws_none', [WEBSEER_E2E_REALM_CONSOLE]);
+});
+
+afterAll(function () {
+	if (webseer_e2e_config() === null) {
+		return;
+	}
+
+	webseer_e2e_drop_user('e2e_ws_admin');
+	webseer_e2e_drop_user('e2e_ws_none');
+
+	foreach (WEBSEER_E2E_TABLES as $table) {
+		webseer_e2e_exec("DELETE FROM $table");
+	}
+});
+
+beforeEach(function () {
+	if (webseer_e2e_config() === null) {
+		$this->markTestSkipped('Set WEBSEER_E2E_HOST and WEBSEER_E2E_DB_NAME to run the end-to-end tests.');
+	}
+
+	foreach (WEBSEER_E2E_TABLES as $table) {
+		webseer_e2e_exec("DELETE FROM $table");
+	}
+
+	$GLOBALS['__webseer_e2e_settings'] = [];
+	$GLOBALS['__webseer_e2e_log_mark'] = webseer_e2e_log_size();
+});
+
+afterEach(function () {
+	if (webseer_e2e_config() === null) {
+		return;
+	}
+
+	foreach ($GLOBALS['__webseer_e2e_settings'] as $name => $value) {
+		if ($value === false) {
+			webseer_e2e_exec('DELETE FROM settings WHERE name = ?', [$name]);
+		} else {
+			webseer_e2e_exec('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
+		}
+	}
+
+	// Mail transport lines and the like are expected here; keep the log as it was
+	$mark = $GLOBALS['__webseer_e2e_log_mark'];
+
+	if ($mark !== null) {
+		$handle = fopen(webseer_e2e_log_file(), 'r+');
+
+		if ($handle !== false) {
+			ftruncate($handle, $mark);
+			fclose($handle);
+		}
+	}
+});
+
+// ------------------------------------------------------------------
+// remote.php
+// ------------------------------------------------------------------
+
+describe('remote.php', function () {
+	/*
+	 * Other webseer servers POST their fields to remote.php, but the script
+	 * includes cli_check.php. Cacti answers a web request for it with 404,
+	 * and global.php stops a CLI-only script that has request variables.
+	 * These tests pin that transport down; tests/Unit/RemoteActionsTest.php
+	 * covers what each action does with its fields.
+	 */
+	beforeEach(function () {
+		// A CLI process has no peer address, so remote.php answers the
+		// registered server whose ip is 127.0.0.1
+		webseer_e2e_exec("INSERT INTO plugin_webseer_servers (id, enabled, isme, master, name, url, ip, location, lastcheck) VALUES (1, 1, 0, 0, 'e2e-peer', '', '127.0.0.1', '', NOW())");
+	});
+
+	it('is not served over HTTP', function () {
+		$response = (new WebseerE2eClient(webseer_e2e_config()['base']))->request('POST', '/plugins/webseer/remote.php', [
+			'action' => 'DISABLESERVER',
+			'id'     => 1,
+		]);
+
+		expect($response['status'])->toBe(404)
+			->and($response['body'])->toBe('')
+			->and(webseer_e2e_cell('SELECT enabled FROM plugin_webseer_servers WHERE id = 1'))->toBe('1');
+	});
+
+	it('does nothing from the command line without fields', function () {
+		$result = webseer_e2e_remote([]);
+
+		expect($result)->toBe(['status' => 0, 'output' => ''])
+			->and(webseer_e2e_rows('SELECT id, enabled, master FROM plugin_webseer_servers'))->toBe([['id' => 1, 'enabled' => '1', 'master' => 0]]);
+	});
+
+	it('is stopped by Cacti when request fields reach the command line', function () {
+		$result = webseer_e2e_remote(['action' => 'DISABLESERVER', 'id' => 1]);
+
+		expect($result['output'])->toContain('This file can only be called from the command line')
+			->and(webseer_e2e_cell('SELECT enabled FROM plugin_webseer_servers WHERE id = 1'))->toBe('1');
+	});
+});
+
+// ------------------------------------------------------------------
+// notification recipients in webseer_process.php
+// ------------------------------------------------------------------
+
+describe('webseer_process.php notifications', function () {
+	beforeEach(function () {
+		// Only the master server sends notifications, and the script finds
+		// itself by the address of its host name
+		webseer_e2e_exec("INSERT INTO plugin_webseer_servers (enabled, isme, master, name, url, ip, location) VALUES (1, 1, 1, 'e2e-self', '', ?, '')", [gethostbyname(gethostname())]);
+
+		webseer_e2e_exec("INSERT INTO plugin_webseer_contacts (id, user_id, type, data) VALUES (11, 9001, 'email', 'e2e-a@example.org'), (12, 9002, 'email', 'e2e-b@example.org'), (13, 9003, 'email', 'e2e-c@example.org')");
+
+		webseer_e2e_setting('settings_how', '1');
+		webseer_e2e_setting('settings_from_email', 'e2e-from@example.org');
+		webseer_e2e_setting('settings_from_name', '');
+	});
+
+	/**
+	 * Runs one check of a service that is down and was up before, so the
+	 * script sends the down notification, and returns the recipients the
+	 * mailer was asked to mail.
+	 *
+	 * @return string[]
+	 */
+	function webseer_e2e_notified(string $accounts): array {
+		$id = webseer_e2e_add_url([
+			'notify_accounts' => $accounts,
+			'result'          => 1,
+			'downtrigger'     => 1,
+			'lastcheck'       => date('Y-m-d H:i:s', time() - 60),
+		]);
+
+		$run = webseer_e2e_script('webseer_process.php', ['--id=' . $id]);
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and(webseer_e2e_cell('SELECT triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe(1);
+
+		// The mailer logs each attempt with its recipient, whether or not a
+		// mail transport is installed
+		preg_match_all("/Mail (?:successfully sent|failed) via [^,]*, to '([^']*)'/", webseer_e2e_log_since_mark(), $m);
+
+		sort($m[1]);
+
+		return $m[1];
+	}
+
+	it('mails exactly the contacts listed on the check', function () {
+		expect(webseer_e2e_notified('11,13'))->toBe(['e2e-a@example.org', 'e2e-c@example.org']);
+	});
+
+	it('mails a single listed contact', function () {
+		expect(webseer_e2e_notified('12'))->toBe(['e2e-b@example.org']);
+	});
+
+	it('treats the stored list as ids only, never as SQL', function () {
+		expect(webseer_e2e_notified('11) OR (1=1'))->toBe(['e2e-a@example.org']);
+	});
+
+	it('logs that nobody is notified when the listed ids match no contact', function () {
+		expect(webseer_e2e_notified('99'))->toBe([])
+			->and(webseer_e2e_log_since_mark())->toContain('No users to send WEBSEER Notification for e2e-check');
+	});
+});
+
+// ------------------------------------------------------------------
+// poller_webseer.php
+// ------------------------------------------------------------------
+
+describe('poller_webseer.php', function () {
+	it('starts a check process for each enabled service check', function () {
+		$on  = webseer_e2e_add_url(['display_name' => 'e2e-on']);
+		$off = webseer_e2e_add_url(['display_name' => 'e2e-off', 'enabled' => '']);
+
+		webseer_e2e_setting('path_php_binary', PHP_BINARY);
+
+		$run = webseer_e2e_script('poller_webseer.php');
+
+		expect($run['status'])->toBe(0, $run['output']);
+
+		// The checks run in the background; wait for the enabled one to finish
+		$deadline = time() + 60;
+
+		while (time() < $deadline && (int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$on]) <= 0) {
+			usleep(250000);
+		}
+
+		// and for it to unregister, so it logs nothing after this test ends
+		while (time() < $deadline && (int) webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_processes') > 0) {
+			usleep(250000);
+		}
+
+		expect((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$on]))->toBeGreaterThan(0)
+			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$off]))->toBe(0);
+	});
+});
+
+// ------------------------------------------------------------------
+// webseer_proxies.php
+// ------------------------------------------------------------------
+
+describe('webseer_proxies.php filter', function () {
+	beforeEach(function () {
+		webseer_e2e_exec("INSERT INTO plugin_webseer_proxies (name, hostname, http_port, https_port, username, password) VALUES
+			('e2e-alpha', 'alpha.example', 3128, 3129, '', ''),
+			('e2e-o''brien', 'obrien.example', 3128, 3129, '', ''),
+			('e2e-gamma', 'gamma-proxy.example', 3128, 3129, '', '')");
+	});
+
+	/**
+	 * Lists the proxies with the given filter as the admin user and returns
+	 * the proxy names shown.
+	 *
+	 * @return string[]
+	 */
+	function webseer_e2e_listed(string $filter): array {
+		$page = webseer_e2e_client('e2e_ws_admin')->request('GET', '/plugins/webseer/webseer_proxies.php?header=false&rows=-1&page=1&filter=' . rawurlencode($filter));
+
+		expect($page['status'])->toBe(200);
+
+		$names = [];
+
+		foreach (webseer_e2e_rows('SELECT id, name FROM plugin_webseer_proxies ORDER BY name') as $row) {
+			if (strpos($page['body'], "id='line" . $row['id'] . "'") !== false) {
+				$names[] = $row['name'];
+			}
+		}
+
+		return $names;
+	}
+
+	it('lists every proxy without a filter', function () {
+		expect(webseer_e2e_listed(''))->toBe(['e2e-alpha', 'e2e-gamma', "e2e-o'brien"]);
+	});
+
+	it('matches the filter against the name and the hostname', function () {
+		expect(webseer_e2e_listed('alpha'))->toBe(['e2e-alpha'])
+			->and(webseer_e2e_listed('proxy.example'))->toBe(['e2e-gamma']);
+	});
+
+	it('matches a filter that contains a quote', function () {
+		expect(webseer_e2e_listed("o'b"))->toBe(["e2e-o'brien"]);
+	});
+
+	it('treats an SQL-shaped filter as text', function () {
+		expect(webseer_e2e_listed("%' OR '1'='1"))->toBe([]);
+	});
+
+	it('shows the matching count in the navigation bar', function () {
+		$page = webseer_e2e_client('e2e_ws_admin')->request('GET', '/plugins/webseer/webseer_proxies.php?header=false&rows=-1&page=1&filter=e2e-');
+
+		expect($page['body'])->toMatch('/All 3 Proxies|1 to 3 of 3/');
+	});
+
+	it('denies the page to a user without the webseer realm', function () {
+		$page = webseer_e2e_client('e2e_ws_none')->request('GET', '/plugins/webseer/webseer_proxies.php?header=false&filter=e2e');
+
+		expect($page['body'])->toContain('Permission Denied')
+			->and($page['body'])->not->toContain('e2e-alpha');
+	});
+});

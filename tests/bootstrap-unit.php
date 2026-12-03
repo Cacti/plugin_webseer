@@ -386,14 +386,20 @@ if (!function_exists('get_request_var')) {
 }
 
 if (!function_exists('get_nfilter_request_var')) {
-	function get_nfilter_request_var($name) {
-		return $GLOBALS['__test_request'][$name] ?? '';
+	function get_nfilter_request_var($name, $default = '') {
+		return $GLOBALS['__test_request'][$name] ?? $default;
 	}
 }
 
 if (!function_exists('get_filter_request_var')) {
-	function get_filter_request_var($name) {
+	function get_filter_request_var($name, $filter = FILTER_VALIDATE_INT, $options = []) {
 		return $GLOBALS['__test_request'][$name] ?? '';
+	}
+}
+
+if (!function_exists('isset_request_var')) {
+	function isset_request_var($variable) {
+		return isset($GLOBALS['__test_request'][$variable]);
 	}
 }
 
@@ -412,6 +418,19 @@ if (!function_exists('is_error_message')) {
 if (!function_exists('sql_save')) {
 	function sql_save($array, $table, $key = 'id') {
 		return isset($array['id']) ? $array['id'] : 1;
+	}
+}
+
+if (!function_exists('cacti_escapeshellarg')) {
+	// Mirrors the unix branch of Cacti's cacti_escapeshellarg().
+	function cacti_escapeshellarg($string, $quote = true) {
+		if ($string == '') {
+			return $string;
+		}
+
+		$string = "'" . str_replace("'", "'\"'\"'", str_replace(["\n", "\r"], '', $string)) . "'";
+
+		return $quote ? $string : substr($string, 1, -1);
 	}
 }
 

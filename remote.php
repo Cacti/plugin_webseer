@@ -49,7 +49,7 @@ foreach ($servers as $server) {
 
 				break;
 			case 'HOSTDOWN':
-				if (isset($_POST['url_id'])) {
+				if (isset_request_var('url_id')) {
 					db_execute_prepared('INSERT INTO plugin_webseer_servers_log
 						(url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time,
 						connect_time, redirect_time, redirect_count, size_download, speed_download)
@@ -67,7 +67,7 @@ foreach ($servers as $server) {
 
 				break;
 			case 'ENABLEURL':
-				if (isset($_POST['id'])) {
+				if (isset_request_var('id')) {
 					$id = get_filter_request_var('id');
 					db_execute_prepared('UPDATE plugin_webseer_urls
 						SET enabled = ? WHERE id = ?',
@@ -77,7 +77,7 @@ foreach ($servers as $server) {
 				break;
 			case 'UPDATEURL':
 			case 'ADDURL':
-				if (isset($_POST['id'])) {
+				if (isset_request_var('id')) {
 					get_filter_request_var('id', FILTER_VALIDATE_INT);
 					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\w:/\.?=&-+]+)$/']]);
 					get_filter_request_var('notify_list', FILTER_VALIDATE_INT);
@@ -122,8 +122,8 @@ foreach ($servers as $server) {
 				break;
 			case 'ENABLESERVER':
 			case 'DISABLESERVER':
-				if (isset($_POST['id'])) {
-					$id = intval(get_filter_request_var('id'));
+				if (isset_request_var('id')) {
+					$id = get_filter_request_var('id');
 
 					db_execute_prepared('UPDATE plugin_webseer_servers
 						SET enabled = ? WHERE id = ?',
@@ -133,10 +133,10 @@ foreach ($servers as $server) {
 				break;
 			case 'UPDATESERVER':
 			case 'ADDSERVER':
-				if (isset($_POST['id'])) {
+				if (isset_request_var('id')) {
 					$save['id']       = get_filter_request_var('id');
-					$save['enabled']  = (isset($_POST['enabled']) ? '1' : '0');
-					$save['master']   = (isset($_POST['master']) ? '1' : '0');
+					$save['enabled']  = (isset_request_var('enabled') ? '1' : '0');
+					$save['master']   = (isset_request_var('master') ? '1' : '0');
 					$save['name']     = get_nfilter_request_var('name');
 					$save['url']      = get_nfilter_request_var('url');
 					$save['ip']       = get_nfilter_request_var('ip');
@@ -158,16 +158,16 @@ foreach ($servers as $server) {
 
 				break;
 			case 'DELETEURL':
-				if (isset($_POST['id'])) {
-					$id = intval(get_filter_request_var('id'));
+				if (isset_request_var('id')) {
+					$id = get_filter_request_var('id');
 					db_execute_prepared('DELETE FROM plugin_webseer_urls WHERE id = ?', [$id]);
 					db_execute_prepared('DELETE FROM plugin_webseer_urls_log WHERE url_id = ?', [$id]);
 				}
 
 				break;
 			case 'SETMASTER':
-				if (isset($_POST['ip'])) {
-					$ip  = str_replace(["'", '\\'], '', $_POST['ip']);
+				if (isset_request_var('ip')) {
+					$ip  = str_replace(["'", '\\'], '', get_nfilter_request_var('ip'));
 					$row = db_fetch_row_prepared('SELECT * FROM plugin_webseer_servers WHERE ip = ?', [$ip]);
 
 					if (isset($row['id'])) {

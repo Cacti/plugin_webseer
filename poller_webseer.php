@@ -128,7 +128,7 @@ if (cacti_sizeof($urls)) {
 			plugin_webseer_debug('Launching Service Check ' . $url['url'], $url);
 
 			$command_string = read_config_option('path_php_binary');
-			$extra_args     = '-q "' . $config['base_path'] . '/plugins/webseer/webseer_process.php" --id=' . $url['id'] . ($debug ? ' --debug' : '');
+			$extra_args     = '-q ' . cacti_escapeshellarg($config['base_path'] . '/plugins/webseer/webseer_process.php') . ' --id=' . $url['id'] . ($debug ? ' --debug' : '');
 			exec_background($command_string, $extra_args);
 
 			usleep(10000);

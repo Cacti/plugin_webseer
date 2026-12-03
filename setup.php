@@ -211,7 +211,7 @@ function plugin_webseer_poller_bottom() {
 	if (trim($command_string) == '') {
 		$command_string = 'php';
 	}
-	$extra_args = ' -q ' . $config['base_path'] . '/plugins/webseer/poller_webseer.php';
+	$extra_args = ' -q ' . cacti_escapeshellarg($config['base_path'] . '/plugins/webseer/poller_webseer.php');
 
 	exec_background($command_string, $extra_args);
 }

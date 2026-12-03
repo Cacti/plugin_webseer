@@ -389,9 +389,12 @@ function plugin_webseer_get_users($results, $url, $type) {
 	$users = '';
 
 	if ($url['notify_accounts'] != '') {
-		$users = db_fetch_cell('SELECT GROUP_CONCAT(DISTINCT data) AS emails
+		$accounts = explode(',', $url['notify_accounts']);
+
+		$users = db_fetch_cell_prepared('SELECT GROUP_CONCAT(DISTINCT data) AS emails
 			FROM plugin_webseer_contacts
-			WHERE id IN (' . $url['notify_accounts'] . ')');
+			WHERE id IN (' . implode(',', array_fill(0, cacti_sizeof($accounts), '?')) . ')',
+			$accounts);
 	}
 
 	if ($users == '' && isset($url['notify_extra']) && $url['notify_extra'] == '' && $url['notify_list'] <= 0) {
