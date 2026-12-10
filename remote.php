@@ -80,7 +80,7 @@ foreach ($servers as $server) {
 			case 'ADDURL':
 				if (isset_request_var('id')) {
 					get_filter_request_var('id', FILTER_VALIDATE_INT);
-					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '~^([\w:/.?=&\'()*+%#@,;!$\~-]+)$~']]);
+					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '~^(https?://[\w:/.?=&\'()*+%#@,;!$\~-]+)$~i']]);
 					get_filter_request_var('notify_list', FILTER_VALIDATE_INT);
 					get_filter_request_var('notify_extra', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([a-zA-Z0-9_@,\.\+]+)$/']]);
 					get_filter_request_var('downtrigger', FILTER_VALIDATE_INT);

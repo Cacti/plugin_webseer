@@ -14,7 +14,7 @@
 * issue#114: Use PHP 8 idioms (`str_starts_with()`, `str_contains()`, `??`) in the poller, processor and setup code, and replace constructs deprecated in PHP 8.5 (`curl_close()`, and `$http_response_header` in the integration test client)
 * issue: Save the service check's Notification Format, so the Plain Text choice is kept instead of always reverting to HTML
 * issue: Send poller heartbeats to enabled remote servers; the query compared the `'on'` flag with `1` and matched no server
-* issue: Handle `DISABLEURL` in `remote.php`, supply all 15 values to the `ADDURL` insert, use a valid pattern to validate a posted service check URL, and store a remote server's enabled flag as `'on'`/`''` like the Servers page
+* issue: Handle `DISABLEURL` in `remote.php`, supply all 15 values to the `ADDURL` insert, use a valid pattern that accepts only http and https URLs to validate a posted service check URL, and store a remote server's enabled flag as `'on'`/`''` like the Servers page
 * issue: Remove a finished check's row from `plugin_webseer_processes`; the cleanup matched a column that does not exist
 * issue: Fix the fatal ``PRIMARY KEY (`Array`)`` error that stopped plugin tables being created on a fresh install on Cacti 1.2.29-1.2.31
 * issue: Include the maint plugin's relocated `includes/functions.php`, falling back to the old path, instead of failing with a fatal error when maint is enabled
