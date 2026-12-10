@@ -568,11 +568,11 @@ function list_servers() {
 				</a>";
 
 			if ($row['enabled'] == '') {
-				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Server', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='#' data-url='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Server', 'webseer') . "'>
 					<i class='tholdGlyphEnable fas fa-play-circle'></i>
 				</a>";
 			} else {
-				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Server', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='#' data-url='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Server', 'webseer') . "'>
 					<i class='tholdGlyphDisable fas fa-stop-circle'></i>
 				</a>";
 			}
@@ -624,7 +624,7 @@ function list_servers() {
 			event.preventDefault();
 			event.stopImmediatePropagation();
 
-			$.post($(this).attr('href'), { __csrf_magic: csrfMagicToken }).always(function() {
+			$.post($(this).data('url'), { __csrf_magic: csrfMagicToken }).always(function() {
 				loadPageNoHeader('webseer_servers.php?header=false');
 			});
 		});
