@@ -62,8 +62,11 @@ it('keeps the notification format of service checks refreshed from the master', 
 
 	$master = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', $root], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
 
+	// Refused connections while the server starts are expected, not test warnings.
+	set_error_handler(fn () => true);
+
 	for ($try = 0; $try < 50; $try++) {
-		$conn = @fsockopen('127.0.0.1', $port);
+		$conn = fsockopen('127.0.0.1', $port);
 
 		if ($conn) {
 			fclose($conn);
@@ -73,6 +76,8 @@ it('keeps the notification format of service checks refreshed from the master', 
 
 		usleep(100000);
 	}
+
+	restore_error_handler();
 
 	webseer_test_mock_db('db_fetch_row', 'WHERE master = 1', ['id' => 1, 'url' => 'http://127.0.0.1:' . $port . '/index.php', 'compression' => 0]);
 
