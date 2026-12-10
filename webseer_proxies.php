@@ -171,6 +171,12 @@ function proxy_form_save() {
 		$save['username']   = form_input_validate(get_nfilter_request_var('username'), 'username', '', true, 3);
 		$save['password']   = form_input_validate(get_nfilter_request_var('password'), 'password', '', true, 3);
 
+		// The edit form never shows the stored password, so a blank field
+		// keeps it while the proxy still has a user name.
+		if ($save['password'] == '' && $save['username'] != '' && $save['id'] > 0) {
+			unset($save['password']);
+		}
+
 		if (!is_error_message()) {
 			$proxy_id = sql_save($save, 'plugin_webseer_proxies');
 
@@ -210,7 +216,9 @@ function proxy_edit() {
 			[get_request_var('id')]);
 
 		$proxy        = is_array($proxy) ? $proxy : [];
-		$header_label = __('Proxy [edit: %s]', $proxy['name'] ?? '', 'webseer');
+		$header_label = html_escape(__('Proxy [edit: %s]', $proxy['name'] ?? '', 'webseer'));
+
+		$proxy['password'] = '';
 	} else {
 		$header_label = __('Proxy [new]', 'webseer');
 	}
@@ -341,9 +349,9 @@ function proxies() {
 			form_alternate_row('line' . $row['id'], true);
 
 			form_selectable_cell(filter_value($row['name'], get_request_var('filter'), 'webseer_proxies.php?header=false&action=edit&id=' . $row['id']), $row['id']);
-			form_selectable_cell($row['hostname'], $row['id']);
-			form_selectable_cell($row['http_port'] . '/' . $row['https_port'], $row['id']);
-			form_selectable_cell($row['username'] == '' ? __('Not Set', 'webseer') : $row['username'], $row['id']);
+			form_selectable_cell(html_escape($row['hostname']), $row['id']);
+			form_selectable_cell(html_escape($row['http_port'] . '/' . $row['https_port']), $row['id']);
+			form_selectable_cell($row['username'] == '' ? __('Not Set', 'webseer') : html_escape($row['username']), $row['id']);
 			form_checkbox_cell($row['name'], $row['id']);
 
 			form_end_row();

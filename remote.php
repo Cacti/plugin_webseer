@@ -31,165 +31,163 @@ require_once($config['base_path'] . '/plugins/webseer/includes/functions.php');
 // Identify the peer by its real connection address. A forwarded header is set
 // by the client and must not be trusted to authorize the server-to-server
 // actions below.
-$remoteip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+$remoteip = $_SERVER['REMOTE_ADDR'] ?? '';
 
-$servers = db_fetch_assoc('SELECT * FROM plugin_webseer_servers');
+// An empty action matches no case below, so an unauthorized request does nothing.
+$allowed = plugin_webseer_remote_peer_allowed($_SERVER['REQUEST_METHOD'] ?? '', $remoteip);
+$action  = $allowed ? get_nfilter_request_var('action', '') : '';
+$servers = $allowed ? db_fetch_assoc('SELECT * FROM plugin_webseer_servers') : [];
 
-$s = [];
+switch ($action) {
+	case 'HEARTBEAT':
+		db_execute_prepared('UPDATE plugin_webseer_servers
+			SET lastcheck = ? WHERE ip = ?',
+			[time(), $remoteip]);
 
-foreach ($servers as $server) {
-	if ($server['ip'] == $remoteip) {
-		$action = get_nfilter_request_var('action', '');
-
-		switch ($action) {
-			case 'HEARTBEAT':
-				db_execute_prepared('UPDATE plugin_webseer_servers
-					SET lastcheck = ? WHERE ip = ?',
-					[time(), $remoteip]);
-
-				break;
-			case 'HOSTDOWN':
-				if (isset_request_var('url_id')) {
-					db_execute_prepared('INSERT INTO plugin_webseer_servers_log
-						(url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time,
-						connect_time, redirect_time, redirect_count, size_download, speed_download)
-						VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-						[
-							get_nfilter_request_var('url_id'), get_nfilter_request_var('server'), get_nfilter_request_var('lastcheck'),
-							get_nfilter_request_var('result'), get_nfilter_request_var('http_code'),
-							get_nfilter_request_var('error'), get_nfilter_request_var('total_time'),
-							get_nfilter_request_var('namelookup_time'), get_nfilter_request_var('connect_time'),
-							get_nfilter_request_var('redirect_time'), get_nfilter_request_var('redirect_count'),
-							get_nfilter_request_var('size_download'), get_nfilter_request_var('speed_download')
-						]
-					);
-				}
-
-				break;
-			case 'ENABLEURL':
-				if (isset_request_var('id')) {
-					$id = get_filter_request_var('id');
-					db_execute_prepared('UPDATE plugin_webseer_urls
-						SET enabled = ? WHERE id = ?',
-						[($action == 'ENABLEURL' ? 'on' : ''), $id]);
-				}
-
-				break;
-			case 'UPDATEURL':
-			case 'ADDURL':
-				if (isset_request_var('id')) {
-					get_filter_request_var('id', FILTER_VALIDATE_INT);
-					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\w:/\.?=&-+]+)$/']]);
-					get_filter_request_var('notify_list', FILTER_VALIDATE_INT);
-					get_filter_request_var('notify_extra', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([a-zA-Z0-9_@,\.\+]+)$/']]);
-					get_filter_request_var('downtrigger', FILTER_VALIDATE_INT);
-					get_filter_request_var('ip', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\d]{1,3}\.[\d]{1,3}\.[\d]{1,3}\.[\d]{1,3})$/']]);
-					get_filter_request_var('display_name', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\w,\s]+)$/']]);
-
-					$save['id']              = get_filter_request_var('id');
-					$save['enabled']         = get_nfilter_request_var('enabled', '');
-					$save['requiresauth']    = get_nfilter_request_var('requiresauth', '');
-					$save['proxy_server']    = get_nfilter_request_var('proxy_server', '');
-					$save['checkcert']       = get_nfilter_request_var('checkcert', '');
-					$save['notify_list']     = get_nfilter_request_var('notify_list', '');
-					$save['notify_accounts'] = get_nfilter_request_var('notify_accounts', '');
-					$save['url']             = get_nfilter_request_var('url');
-					$save['search']          = get_nfilter_request_var('search');
-					$save['search_maint']    = get_nfilter_request_var('search_maint');
-					$save['search_failed']   = get_nfilter_request_var('search_failed');
-					$save['notify_extra']    = get_nfilter_request_var('notify_extra');
-					$save['downtrigger']     = get_filter_request_var('downtrigger');
-					$save['ip']              = get_nfilter_request_var('ip');
-					$save['display_name']    = get_nfilter_request_var('display_name');
-
-					if ($action == 'UPDATEURL') {
-						$id = sql_save($save, 'plugin_webseer_urls', 'id');
-					} else {
-						db_execute_prepared('REPLACE INTO plugin_webseer_urls
-							(id, enabled, requiresauth, proxy_server, checkcert, ip, display_name, notify_list, notify_accounts,
-							url, search, search_maint, search_failed, notify_extra, downtrigger)
-							VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-							[
-								$save['id'], $save['enabled'], $save['requiresauth'], $save['proxy_server'],
-								$save['checkcert'], $save['ip'], $save['display_name'], $save['notify_list'],
-								$save['notify_accounts'], $save['url'], $save['search'], $save['search_maint'],
-								$save['search_failed'], $save['notify_extra'], $save['downtrigger']
-							]
-						);
-					}
-				}
-
-				break;
-			case 'ENABLESERVER':
-			case 'DISABLESERVER':
-				if (isset_request_var('id')) {
-					$id = get_filter_request_var('id');
-
-					db_execute_prepared('UPDATE plugin_webseer_servers
-						SET enabled = ? WHERE id = ?',
-						[($action == 'ENABLESERVER' ? 1 : 0), $id]);
-				}
-
-				break;
-			case 'UPDATESERVER':
-			case 'ADDSERVER':
-				if (isset_request_var('id')) {
-					$save['id']       = get_filter_request_var('id');
-					$save['enabled']  = (isset_request_var('enabled') ? '1' : '0');
-					$save['master']   = (isset_request_var('master') ? '1' : '0');
-					$save['name']     = get_nfilter_request_var('name');
-					$save['url']      = get_nfilter_request_var('url');
-					$save['ip']       = get_nfilter_request_var('ip');
-					$save['location'] = get_nfilter_request_var('location');
-
-					if ($action == 'UPDATESERVER') {
-						$id = sql_save($save, 'plugin_webseer_servers', 'id');
-					} else {
-						db_execute_prepared('REPLACE INTO plugin_webseer_servers
-							(id, enabled, master, name, url, ip, location)
-							VALUES (?,?,?,?,?,?,?)',
-							[
-								$save['id'], $save['enabled'], $save['master'],
-								$save['name'], $save['url'], $save['ip'], $save['location']
-							]
-						);
-					}
-				}
-
-				break;
-			case 'DELETEURL':
-				if (isset_request_var('id')) {
-					$id = get_filter_request_var('id');
-					db_execute_prepared('DELETE FROM plugin_webseer_urls WHERE id = ?', [$id]);
-					db_execute_prepared('DELETE FROM plugin_webseer_urls_log WHERE url_id = ?', [$id]);
-				}
-
-				break;
-			case 'SETMASTER':
-				if (isset_request_var('ip')) {
-					$ip  = str_replace(["'", '\\'], '', get_nfilter_request_var('ip'));
-					$row = db_fetch_row_prepared('SELECT * FROM plugin_webseer_servers WHERE ip = ?', [$ip]);
-
-					if (isset($row['id'])) {
-						db_execute('UPDATE plugin_webseer_servers set master = 0');
-						db_execute_prepared('UPDATE plugin_webseer_servers set master = 1 WHERE ip = ?', [$ip]);
-					}
-				}
-
-				break;
-			case 'GETSERVERS':
-				print 'SERVERS=' . base64_encode(serialize($servers));
-
-				break;
-			case 'GETURLS':
-				$urls = db_fetch_assoc('SELECT * FROM plugin_webseer_urls');
-
-				foreach ($urls as $id => $u) {
-					$urls[$id]['debug'] = '';
-				}
-				print 'URLS=' . base64_encode(serialize($urls));
-
-				break;
+		break;
+	case 'HOSTDOWN':
+		if (isset_request_var('url_id')) {
+			db_execute_prepared('INSERT INTO plugin_webseer_servers_log
+				(url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time,
+				connect_time, redirect_time, redirect_count, size_download, speed_download)
+				VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+				[
+					get_nfilter_request_var('url_id'), get_nfilter_request_var('server'), get_nfilter_request_var('lastcheck'),
+					get_nfilter_request_var('result'), get_nfilter_request_var('http_code'),
+					get_nfilter_request_var('error'), get_nfilter_request_var('total_time'),
+					get_nfilter_request_var('namelookup_time'), get_nfilter_request_var('connect_time'),
+					get_nfilter_request_var('redirect_time'), get_nfilter_request_var('redirect_count'),
+					get_nfilter_request_var('size_download'), get_nfilter_request_var('speed_download')
+				]
+			);
 		}
-	}
+
+		break;
+	case 'ENABLEURL':
+	case 'DISABLEURL':
+		if (isset_request_var('id')) {
+			$id = get_filter_request_var('id');
+			db_execute_prepared('UPDATE plugin_webseer_urls
+				SET enabled = ? WHERE id = ?',
+				[($action == 'ENABLEURL' ? 'on' : ''), $id]);
+		}
+
+		break;
+	case 'UPDATEURL':
+	case 'ADDURL':
+		if (isset_request_var('id')) {
+			get_filter_request_var('id', FILTER_VALIDATE_INT);
+			get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '~^(https?://[\w:/.?=&\'()*+%#@,;!$\~-]+)$~i']]);
+			get_filter_request_var('downtrigger', FILTER_VALIDATE_INT);
+			get_filter_request_var('ip', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\d]{1,3}\.[\d]{1,3}\.[\d]{1,3}\.[\d]{1,3})$/']]);
+			get_filter_request_var('display_name', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\w,\s]+)$/']]);
+
+			// Notification recipients stay local: a peer cannot choose who is mailed.
+			$save['id']            = get_filter_request_var('id');
+			$save['enabled']       = get_nfilter_request_var('enabled', '');
+			$save['requiresauth']  = get_nfilter_request_var('requiresauth', '');
+			$save['proxy_server']  = get_nfilter_request_var('proxy_server', '');
+			$save['checkcert']     = get_nfilter_request_var('checkcert', '');
+			$save['url']           = get_nfilter_request_var('url');
+			$save['search']        = get_nfilter_request_var('search');
+			$save['search_maint']  = get_nfilter_request_var('search_maint');
+			$save['search_failed'] = get_nfilter_request_var('search_failed');
+			$save['downtrigger']   = get_filter_request_var('downtrigger');
+			$save['ip']            = get_nfilter_request_var('ip');
+			$save['display_name']  = get_nfilter_request_var('display_name');
+			$save['notify_format'] = (get_nfilter_request_var('notify_format') == WEBSEER_FORMAT_PLAIN ? WEBSEER_FORMAT_PLAIN : WEBSEER_FORMAT_HTML);
+
+			if ($action == 'UPDATEURL') {
+				$id = sql_save($save, 'plugin_webseer_urls', 'id');
+			} else {
+				db_execute_prepared('REPLACE INTO plugin_webseer_urls
+					(id, enabled, requiresauth, proxy_server, checkcert, ip, display_name, notify_list, notify_accounts,
+					url, search, search_maint, search_failed, notify_extra, notify_format, downtrigger)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					[
+						$save['id'], $save['enabled'], $save['requiresauth'], $save['proxy_server'],
+						$save['checkcert'], $save['ip'], $save['display_name'], 0,
+						'', $save['url'], $save['search'], $save['search_maint'],
+						$save['search_failed'], '', $save['notify_format'], $save['downtrigger']
+					]
+				);
+			}
+		}
+
+		break;
+	case 'ENABLESERVER':
+	case 'DISABLESERVER':
+		if (isset_request_var('id')) {
+			$id = get_filter_request_var('id');
+
+			db_execute_prepared('UPDATE plugin_webseer_servers
+				SET enabled = ? WHERE id = ?',
+				[($action == 'ENABLESERVER' ? 'on' : ''), $id]);
+		}
+
+		break;
+	case 'UPDATESERVER':
+	case 'ADDSERVER':
+		if (isset_request_var('id')) {
+			// The sender posts '' or '0' for a cleared flag, so test the value, not its presence.
+			$save['id']       = get_filter_request_var('id');
+			$save['enabled']  = (in_array(get_nfilter_request_var('enabled', ''), ['on', '1'], true) ? 'on' : '');
+			$save['master']   = (in_array(get_nfilter_request_var('master', ''), ['on', '1'], true) ? '1' : '0');
+			$save['name']     = get_nfilter_request_var('name');
+			$save['url']      = get_nfilter_request_var('url');
+			$save['ip']       = get_nfilter_request_var('ip');
+			$save['location'] = get_nfilter_request_var('location');
+
+			if (!plugin_webseer_valid_server_address($save['ip'], $save['url'])) {
+				break;
+			}
+
+			if ($action == 'UPDATESERVER') {
+				$id = sql_save($save, 'plugin_webseer_servers', 'id');
+			} else {
+				db_execute_prepared('REPLACE INTO plugin_webseer_servers
+					(id, enabled, master, name, url, ip, location)
+					VALUES (?,?,?,?,?,?,?)',
+					[
+						$save['id'], $save['enabled'], $save['master'],
+						$save['name'], $save['url'], $save['ip'], $save['location']
+					]
+				);
+			}
+		}
+
+		break;
+	case 'DELETEURL':
+		if (isset_request_var('id')) {
+			$id = get_filter_request_var('id');
+			db_execute_prepared('DELETE FROM plugin_webseer_urls WHERE id = ?', [$id]);
+			db_execute_prepared('DELETE FROM plugin_webseer_urls_log WHERE url_id = ?', [$id]);
+		}
+
+		break;
+	case 'SETMASTER':
+		if (isset_request_var('ip')) {
+			$ip  = str_replace(["'", '\\'], '', get_nfilter_request_var('ip'));
+			$row = db_fetch_row_prepared('SELECT * FROM plugin_webseer_servers WHERE ip = ?', [$ip]);
+
+			if (isset($row['id'])) {
+				db_execute('UPDATE plugin_webseer_servers set master = 0');
+				db_execute_prepared('UPDATE plugin_webseer_servers set master = 1 WHERE ip = ?', [$ip]);
+			}
+		}
+
+		break;
+	case 'GETSERVERS':
+		print 'SERVERS=' . base64_encode(serialize($servers));
+
+		break;
+	case 'GETURLS':
+		$urls = db_fetch_assoc('SELECT * FROM plugin_webseer_urls');
+
+		foreach ($urls as $id => $u) {
+			$urls[$id]['debug'] = '';
+		}
+		print 'URLS=' . base64_encode(serialize($urls));
+
+		break;
 }

@@ -21,7 +21,7 @@
 
 [info]
 name = webseer
-version = 3.3
+version = 4.0
 longname = Service Monitor
 author = The Cacti Group
 email = jimmy@sqmail.org
