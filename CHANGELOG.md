@@ -25,7 +25,7 @@
 * issue: Enable or disable the server on peers when a server is enabled or disabled, instead of the service check with the same id
 * issue: Default a new service check to verifying the TLS certificate, as the field's help text says
 * issue: Log a warning when this server registers itself with a loopback address
-* issue: Handle `DISABLEURL` in `remote.php`, supply all 15 values to the `ADDURL` insert, use a valid pattern that accepts only http and https URLs to validate a posted service check URL, and store a remote server's enabled flag as `'on'`/`''` like the Servers page
+* issue: Handle `DISABLEURL` in `remote.php`, supply all 15 values to the `ADDURL` insert, use a valid pattern that accepts only http and https URLs to validate a posted service check URL, and store a remote server's enabled flag as `'on'`/`''` like the Servers page, honouring a cleared enabled or master flag; replicate a service check's Notification Format to peers and when refreshing from the master
 * issue: Remove a finished check's row from `plugin_webseer_processes`; the cleanup matched a column that does not exist
 * issue: Fix the fatal ``PRIMARY KEY (`Array`)`` error that stopped plugin tables being created on a fresh install on Cacti 1.2.29-1.2.31
 * issue: Include the maint plugin's relocated `includes/functions.php`, falling back to the old path, instead of failing with a fatal error when maint is enabled
