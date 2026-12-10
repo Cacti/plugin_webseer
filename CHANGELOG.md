@@ -7,6 +7,14 @@
 * security: Decode the server and service check lists received from the master server with `unserialize()` restricted to plain data, and skip a payload that is not valid base64 instead of passing `false` to `unserialize()`
 * security: Add a version-safe CSP nonce (`plugin_webseer_csp_nonce()`) to every inline `<script>` tag so pages stay compatible with Cacti's Content-Security-Policy nonce enforcement, while falling back cleanly on older Cacti releases that lack the `CactiSecureHeaders` class
 * security: Replace the confirmation-page Cancel buttons' inline `onClick='cactiReturnTo()'` with the CSP-safe `cactiReturnTo` class so the pages no longer trip Cacti's Content-Security-Policy script-src-attr directive; see the README for the one-time `applySkin()` snippet needed when running Cacti below 1.2.31 (1.2.31+ binds the class automatically)
+* security: Accept `remote.php` requests only as a POST from an enabled peer server, never from this server's own address or a loopback address, so a local process, a reverse proxy on the same host or a redirect followed by a service check can no longer drive it; peers can no longer choose a service check's notification recipients, and the server addresses and URLs they send are validated
+* security: Restrict service checks and server requests to http and https so a check can no longer read local files through `file://` or use other protocols, and require an http(s) URL for service checks and an IP address and empty or http(s) URL for servers when they are saved
+* security: Escape server names, addresses and locations, proxy host and user names, and the edit-page titles on the Servers, Proxies and Service Checks pages
+* security: Require POST, and so Cacti's CSRF token, to enable or disable a service check or server and to purge a service check's log
+* security: Open a list row's URL tooltip only for http(s) URLs
+* security: Mask proxy credentials in the debug log, and stop printing the stored proxy password into the edit form; leave the field blank to keep it
+* security: URL-encode the fields sent to peer servers
+* security: Escape the service check URL, name and error text in HTML notification emails
 * issue#60: Send down and recovery notifications again: the failure count doubled instead of incrementing, so a check whose earlier failures fell outside the trigger window stayed at zero and never alerted
 * issue#60: Split notification recipients on commas, semicolons and whitespace, and drop blank and duplicate addresses before mailing
 * issue#67: Parameterize the remaining interpolated SQL, including the RLIKE/LIKE list filters
@@ -14,6 +22,9 @@
 * issue#114: Use PHP 8 idioms (`str_starts_with()`, `str_contains()`, `??`) in the poller, processor and setup code, and replace constructs deprecated in PHP 8.5 (`curl_close()`, and `$http_response_header` in the integration test client)
 * issue: Save the service check's Notification Format, so the Plain Text choice is kept instead of always reverting to HTML
 * issue: Send poller heartbeats to enabled remote servers; the query compared the `'on'` flag with `1` and matched no server
+* issue: Enable or disable the server on peers when a server is enabled or disabled, instead of the service check with the same id
+* issue: Default a new service check to verifying the TLS certificate, as the field's help text says
+* issue: Log a warning when this server registers itself with a loopback address
 * issue: Handle `DISABLEURL` in `remote.php`, supply all 15 values to the `ADDURL` insert, use a valid pattern that accepts only http and https URLs to validate a posted service check URL, and store a remote server's enabled flag as `'on'`/`''` like the Servers page
 * issue: Remove a finished check's row from `plugin_webseer_processes`; the cleanup matched a column that does not exist
 * issue: Fix the fatal ``PRIMARY KEY (`Array`)`` error that stopped plugin tables being created on a fresh install on Cacti 1.2.29-1.2.31

@@ -38,21 +38,31 @@ switch (get_request_var('action')) {
 
 		break;
 	case 'enable':
-		$id = get_request_var('id');
+		if (!plugin_webseer_is_post()) {
+			header('Location: webseer_servers.php?header=false');
+			exit;
+		}
+
+		$id = get_filter_request_var('id');
 
 		if ($id > 0) {
 			db_execute_prepared('UPDATE plugin_webseer_servers SET enabled = "on" WHERE id = ?', [$id]);
-			plugin_webseer_enable_remote_hosts($id, true);
+			plugin_webseer_enable_remote_server($id, true);
 		}
 
 		header('Location: webseer_servers.php?header=false');
 		exit;
 	case 'disable':
-		$id = get_request_var('id');
+		if (!plugin_webseer_is_post()) {
+			header('Location: webseer_servers.php?header=false');
+			exit;
+		}
+
+		$id = get_filter_request_var('id');
 
 		if ($id > 0) {
 			db_execute_prepared('UPDATE plugin_webseer_servers SET enabled = "" WHERE id = ?', [$id]);
-			plugin_webseer_enable_remote_hosts($id, false);
+			plugin_webseer_enable_remote_server($id, false);
 		}
 
 		header('Location: webseer_servers.php?header=false');
@@ -117,12 +127,12 @@ function form_actions() {
 				} elseif ($action == WEBSEER_ACTION_SERVER_DISABLE) { // disable
 					foreach ($hosts as $host) {
 						db_execute_prepared('UPDATE plugin_webseer_servers SET enabled = "" WHERE id = ?', [$host]);
-						plugin_webseer_enable_remote_hosts($host, false);
+						plugin_webseer_enable_remote_server($host, false);
 					}
 				} elseif ($action == WEBSEER_ACTION_SERVER_ENABLE) { // enable
 					foreach ($hosts as $host) {
 						db_execute_prepared('UPDATE plugin_webseer_servers SET enabled = "on" WHERE id = ?', [$host]);
-						plugin_webseer_enable_remote_hosts($host, true);
+						plugin_webseer_enable_remote_server($host, true);
 					}
 				}
 			}
@@ -558,11 +568,11 @@ function list_servers() {
 				</a>";
 
 			if ($row['enabled'] == '') {
-				print "<a class='pic' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Server', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Server', 'webseer') . "'>
 					<i class='tholdGlyphEnable fas fa-play-circle'></i>
 				</a>";
 			} else {
-				print "<a class='pic' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Server', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer_servers.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Server', 'webseer') . "'>
 					<i class='tholdGlyphDisable fas fa-stop-circle'></i>
 				</a>";
 			}
@@ -572,11 +582,11 @@ function list_servers() {
 				</a>
 			</td>";
 
-			form_selectable_cell($row['name'], $row['id'], '', '', html_escape($row['url']));
-			form_selectable_cell($row['ip'], $row['id']);
+			form_selectable_cell(html_escape($row['name']), $row['id'], '', '', html_escape($row['url']));
+			form_selectable_cell(html_escape($row['ip']), $row['id']);
 			form_selectable_cell($row['enabled'] == '' || $row['enabled'] == '0' ? __('No', 'webseer') : __('Yes', 'webseer'), $row['id']);
-			form_selectable_cell($row['location'], $row['id']);
-			form_selectable_cell($row['lastcheck'], $row['id']);
+			form_selectable_cell(html_escape($row['location']), $row['id']);
+			form_selectable_cell(html_escape($row['lastcheck']), $row['id']);
 			form_selectable_cell($row['master'] == 1 ? __('Yes', 'webseer') : __('No', 'webseer'), $row['id']);
 			form_selectable_cell($row['isme'] == 1 ? __('Yes', 'webseer') : __('No', 'webseer'), $row['id']);
 			form_checkbox_cell($row['name'], $row['id']);
@@ -601,13 +611,22 @@ function list_servers() {
 	<script type='text/javascript' <?php print plugin_webseer_csp_nonce(); ?>>
 	$(function() {
 		$('#webseer2_child').find('.cactiTooltipHint').each(function() {
-			title = $(this).attr('title');
+			var title = $(this).attr('title');
 
-			if (title != undefined && title.indexOf('/') >= 0) {
+			if (title != undefined && /^https?:\/\//i.test(title)) {
 				$(this).click(function() {
 					window.open(title, 'webseer');
 				});
 			}
+		});
+
+		$('a.webseerPost').on('click', function(event) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+
+			$.post($(this).attr('href'), { __csrf_magic: csrfMagicToken }).always(function() {
+				loadPageNoHeader('webseer_servers.php?header=false');
+			});
 		});
 	});
 
@@ -661,6 +680,19 @@ function form_save() {
 	$save['url']      = get_nfilter_request_var('url');
 	$save['location'] = get_nfilter_request_var('location');
 
+	if (filter_var($save['ip'], FILTER_VALIDATE_IP) === false) {
+		$save['ip'] = form_input_validate('', 'ip', '', false, 3);
+	}
+
+	if ($save['url'] != '' && !plugin_webseer_is_http_url($save['url'])) {
+		$save['url'] = form_input_validate('', 'url', '', false, 3);
+	}
+
+	if (is_error_message()) {
+		header('Location: webseer_servers.php?action=edit&id=' . $save['id'] . '&header=false');
+		exit;
+	}
+
 	$id = sql_save($save, 'plugin_webseer_servers', 'id');
 
 	if (!is_error_message()) {
@@ -707,9 +739,9 @@ function webseer_edit_server() {
 	if (!isempty_request_var('id')) {
 		$server       = db_fetch_row_prepared('SELECT * FROM plugin_webseer_servers WHERE id = ?', [get_request_var('id')], false);
 		$server       = is_array($server) ? $server : [];
-		$header_label = __('Query [edit: %s]', $server['ip'], 'webseer');
+		$header_label = __esc('Query [edit: %s]', $server['ip'], 'webseer');
 	} else {
-		$header_label     = __('Query [new]', 'webseer');
+		$header_label     = __esc('Query [new]', 'webseer');
 		$server['isme']   = '';
 		$server['master'] = '';
 	}

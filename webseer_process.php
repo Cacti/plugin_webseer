@@ -442,17 +442,17 @@ function plugin_webseer_get_users($results, $url, $type) {
 			$subject = 'Site Recovered: ' . ($url['display_name'] != '' ? $url['display_name'] : $url['url']);
 		}
 
-		$message  = '<h3>' . $subject . "</h3>\n";
+		$message  = '<h3>' . html_escape($subject) . "</h3>\n";
 		$message .= '<hr>';
 
 		$message .= "<table>\n";
-		$message .= '<tr><td>URL:</td><td>' . $url['url'] . "</td></tr>\n";
+		$message .= '<tr><td>URL:</td><td>' . html_escape($url['url']) . "</td></tr>\n";
 		$message .= '<tr><td>Status:</td><td>' . ($results['result'] == 0 ? 'Down' : 'Recovering') . "</td></tr>\n";
 		$message .= '<tr><td>Date:</td><td>' . date('F j, Y - h:i:s', $results['time']) . "</td></tr>\n";
 		$message .= '<tr><td>HTTP Code:</td><td>' . $httperrors[$results['options']['http_code']] . "</td></tr>\n";
 
 		if ($results['error'] != '') {
-			$message .= '<tr><td>Error:</td><td>' . $results['error'] . "</td></tr>\n";
+			$message .= '<tr><td>Error:</td><td>' . html_escape($results['error']) . "</td></tr>\n";
 		}
 		$message .= "</table>\n";
 
@@ -580,7 +580,7 @@ function plugin_webseer_send_email($to, $subject, $message) {
 
 	$headers['User-Agent'] = 'Cacti-WebSeer-v' . $v;
 
-	$message_text = strip_tags($message);
+	$message_text = html_entity_decode(strip_tags($message), ENT_QUOTES, 'UTF-8');
 
 	mailer($from, $to, '', '', '', $subject, $message, $message_text, '', $headers);
 }

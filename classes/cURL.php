@@ -168,13 +168,7 @@ class cURL {
 		$process         = curl_init($url);
 		$this->headers[] = 'Content-type: application/x-www-form-urlencoded;charset=UTF-8';
 
-		$d = [];
-
-		foreach ($data as $i => $j) {
-			$d[] = "$i=$j";
-		}
-
-		$data = implode('&', $d);
+		$data = http_build_query($data);
 
 		$options = [
 			CURLOPT_HTTPHEADER      => $this->headers,
@@ -184,6 +178,7 @@ class cURL {
 			CURLOPT_POSTFIELDS      => $data,
 			CURLOPT_RETURNTRANSFER  => true,
 			CURLOPT_FOLLOWLOCATION  => true,
+			CURLOPT_PROTOCOLS       => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_POST            => true,
 		];
@@ -192,7 +187,7 @@ class cURL {
 			$options[CURLOPT_ENCODING] = $httpcompressions[$this->compression];
 		}
 
-		$this->debug('cURL options: ' . clean_up_lines(var_export($options, true)));
+		$this->debug('cURL options: ' . $this->debug_options($options));
 		curl_setopt_array($process, $options);
 
 		$return = curl_exec($process);
@@ -211,6 +206,22 @@ class cURL {
 	 */
 	function debug($message) {
 		plugin_webseer_debug($message, is_array($this->host) ? $this->host : []);
+	}
+
+	/**
+	 * Renders cURL options for the debug log with the proxy credentials
+	 * masked, so debug mode does not write the proxy password to the log.
+	 *
+	 * @param array $options The cURL options about to be applied.
+	 *
+	 * @return string The options as a single-line var_export() string.
+	 */
+	function debug_options($options) {
+		if (isset($options[CURLOPT_PROXYUSERPWD])) {
+			$options[CURLOPT_PROXYUSERPWD] = '********';
+		}
+
+		return clean_up_lines(var_export($options, true));
 	}
 
 	/**
@@ -246,6 +257,7 @@ class cURL {
 			CURLOPT_USERAGENT       => $this->user_agent,
 			CURLOPT_RETURNTRANSFER  => true,
 			CURLOPT_FOLLOWLOCATION  => true,
+			CURLOPT_PROTOCOLS       => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_MAXREDIRS       => 4,
 			CURLOPT_TIMEOUT         => $host['timeout_trigger'] ?? 0,
@@ -316,7 +328,7 @@ class cURL {
 		$options += $proxy_opts;
 		$options += $cert_opts;
 
-		$this->debug('cURL options: ' . clean_up_lines(var_export($options, true)));
+		$this->debug('cURL options: ' . $this->debug_options($options));
 		curl_setopt_array($process,$options);
 
 		$data = curl_exec($process);

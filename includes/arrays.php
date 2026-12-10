@@ -350,7 +350,7 @@ $webseer_url_fields = [
 		'friendly_name' => __('Check Certificate', 'webseer'),
 		'description'   => __('If using SSL, check this box if you want to validate the certificate. Default on, turn off if you the site uses a self-signed certificate.', 'webseer'),
 		'value'         => '|arg1:checkcert|',
-		'default'       => '',
+		'default'       => 'on',
 	],
 	'timings_spacer' => [
 		'method'        => 'spacer',

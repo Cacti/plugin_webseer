@@ -40,6 +40,11 @@ switch (get_request_var('action')) {
 
 		break;
 	case 'enable':
+		if (!plugin_webseer_is_post()) {
+			header('Location: webseer.php?header=false');
+			exit;
+		}
+
 		$id = get_filter_request_var('id');
 
 		if ($id > 0) {
@@ -50,6 +55,11 @@ switch (get_request_var('action')) {
 		header('Location: webseer.php?header=false');
 		exit;
 	case 'disable':
+		if (!plugin_webseer_is_post()) {
+			header('Location: webseer.php?header=false');
+			exit;
+		}
+
 		$id = get_filter_request_var('id');
 
 		if ($id > 0) {
@@ -60,6 +70,11 @@ switch (get_request_var('action')) {
 		header('Location: webseer.php?header=false');
 		exit;
 	case 'purge':
+		if (!plugin_webseer_is_post()) {
+			header('Location: webseer.php?header=false');
+			exit;
+		}
+
 		$id = get_filter_request_var('id');
 
 		if ($id > 0) {
@@ -331,6 +346,13 @@ function form_save() {
 	$save['proxy_server']    = get_nfilter_request_var('proxy_server');
 	$save['display_name']    = get_nfilter_request_var('display_name');
 	$save['url']             = get_nfilter_request_var('url');
+
+	$type = $save['id'] > 0 ? db_fetch_cell_prepared('SELECT type FROM plugin_webseer_urls WHERE id = ?', [$save['id']]) : 'http';
+
+	if ($type != 'dns' && !plugin_webseer_is_http_url($save['url'])) {
+		$save['url'] = form_input_validate('', 'url', '', false, 3);
+	}
+
 	$save['ip']              = get_nfilter_request_var('ip');
 	$save['search']          = get_nfilter_request_var('search');
 	$save['search_maint']    = get_nfilter_request_var('search_maint');
@@ -341,6 +363,11 @@ function form_save() {
 	$save['notify_format']   = (get_request_var('notify_format') == WEBSEER_FORMAT_PLAIN ? WEBSEER_FORMAT_PLAIN : WEBSEER_FORMAT_HTML);
 	$save['downtrigger']     = get_filter_request_var('downtrigger');
 	$save['timeout_trigger'] = get_filter_request_var('timeout_trigger');
+
+	if (is_error_message()) {
+		header('Location: webseer.php?action=edit&id=' . $save['id'] . '&header=false');
+		exit;
+	}
 
 	$id = sql_save($save, 'plugin_webseer_urls', 'id');
 
@@ -410,9 +437,9 @@ function webseer_edit_url() {
 	if (!isempty_request_var('id')) {
 		$url          = db_fetch_row_prepared('SELECT * FROM plugin_webseer_urls WHERE id = ?', [get_request_var('id')], false);
 		$url          = is_array($url) ? $url : [];
-		$header_label = __('Query [edit: %s]', $url['url'], 'webseer');
+		$header_label = __esc('Query [edit: %s]', $url['url'], 'webseer');
 	} else {
-		$header_label = __('Query [new]', 'webseer');
+		$header_label = __esc('Query [new]', 'webseer');
 	}
 
 	if (read_config_option('thold_disable_legacy', true) == 'on') {
@@ -901,11 +928,11 @@ function list_urls() {
 				</a>";
 
 			if ($row['enabled'] == '') {
-				print "<a class='pic' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Service Check', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer.php?action=enable&id=' . $row['id']) . "' title='" . __esc('Enable Service Check', 'webseer') . "'>
 					<i class='tholdGlyphEnable fas fa-play-circle'></i>
 				</a>";
 			} else {
-				print "<a class='pic' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Service Check', 'webseer') . "'>
+				print "<a class='pic webseerPost' href='" . html_escape($config['url_path'] . 'plugins/webseer/webseer.php?action=disable&id=' . $row['id']) . "' title='" . __esc('Disable Service Check', 'webseer') . "'>
 					<i class='tholdGlyphDisable fas fa-stop-circle'></i>
 				</a>";
 			}
@@ -971,11 +998,20 @@ function list_urls() {
 		$('#webseer2_child').find('.cactiTooltipHint').each(function() {
 			var title = $(this).attr('title');
 
-			if (title != undefined && title.indexOf('/') >= 0) {
+			if (title != undefined && /^https?:\/\//i.test(title)) {
 				$(this).click(function() {
 					window.open(title, 'webseer');
 				});
 			}
+		});
+
+		$('a.webseerPost').on('click', function(event) {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+
+			$.post($(this).attr('href'), { __csrf_magic: csrfMagicToken }).always(function() {
+				loadPageNoHeader('webseer.php?header=false');
+			});
 		});
 	});
 
@@ -1175,8 +1211,9 @@ function webseer_log_filter() {
 	}
 
 	function purgeEvents() {
-		strURL = 'webseer.php?action=purge&id=<?php print get_request_var('id'); ?>';
-		loadPageNoHeader(strURL);
+		$.post('webseer.php?action=purge&id=<?php print get_request_var('id'); ?>', { __csrf_magic: csrfMagicToken }).always(function() {
+			loadPageNoHeader('webseer.php?header=false');
+		});
 	}
 
 	$(function() {

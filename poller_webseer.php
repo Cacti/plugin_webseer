@@ -216,6 +216,10 @@ function plugin_webseer_register_server() {
 
 		plugin_webseer_debug('Registering Server ' . $ipaddress, $found);
 
+		if (preg_match('/^(127\.|::1$)/', $ipaddress)) {
+			cacti_log('WARNING: WebSeer registered this server with the loopback address ' . $ipaddress . '. Map the host name to its network address so remote servers can identify it.', false, 'WEBSEER');
+		}
+
 		$save              = [];
 		$save['enabled']   = 'on';
 		$save['isme']      = 1;

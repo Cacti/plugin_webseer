@@ -315,6 +315,13 @@ if (!function_exists('html_escape')) {
 	}
 }
 
+if (!function_exists('clean_up_lines')) {
+	// Mirrors Cacti's clean_up_lines(): collapse line breaks to spaces.
+	function clean_up_lines($string) {
+		return (string) preg_replace('/[\r\n]+/', ' ', trim((string) $string));
+	}
+}
+
 if (!function_exists('__')) {
 	// Mirrors Cacti's variadic __(): trailing args are sprintf substitutions,
 	// with an optional domain in the final position that sprintf just ignores.

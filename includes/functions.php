@@ -28,6 +28,76 @@ require_once(__DIR__ . '/../classes/cURL.php');
 require_once(__DIR__ . '/../classes/mxlookup.php');
 
 /**
+ * Reports whether a URL uses the http or https scheme, the only schemes a
+ * service check or a webseer server callback may use.
+ *
+ * @param string $url The URL to check.
+ *
+ * @return bool True for an http(s) URL without whitespace, quotes or angle
+ *              brackets, false otherwise.
+ */
+function plugin_webseer_is_http_url($url) {
+	return is_string($url) && preg_match('~^https?://[^\s<>"\']+$~i', $url) === 1;
+}
+
+/**
+ * Reports whether a server's address and callback URL are acceptable: the
+ * address must be an IP address and the URL either empty or http(s).
+ * Called from webseer_servers.php's form_save() and remote.php before a
+ * server row is written.
+ *
+ * @param string $ip  The server's IP address.
+ * @param string $url The server's callback URL.
+ *
+ * @return bool True when both values are acceptable.
+ */
+function plugin_webseer_valid_server_address($ip, $url) {
+	return filter_var($ip, FILTER_VALIDATE_IP) !== false && ($url == '' || plugin_webseer_is_http_url($url));
+}
+
+/**
+ * Decides whether remote.php may act on a request. Only a POST from the
+ * address of an enabled peer server is accepted: never this server's own
+ * row, and never a loopback address, which a local process or a reverse
+ * proxy on this host would present for any client. Requiring POST also
+ * keeps a redirect followed by a service check, always a GET, out.
+ *
+ * @param string $method The request method.
+ * @param string $ip     The connection's remote address.
+ *
+ * @return bool True when the request comes from an enabled peer.
+ */
+function plugin_webseer_remote_peer_allowed($method, $ip) {
+	if ($method !== 'POST' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+		return false;
+	}
+
+	if (preg_match('/^(127\.|::1$|::ffff:127\.)/i', $ip)) {
+		return false;
+	}
+
+	$peer = db_fetch_cell_prepared('SELECT id
+		FROM plugin_webseer_servers
+		WHERE ip = ?
+		AND isme = 0
+		AND enabled IN ("on", "1")',
+		[$ip]);
+
+	return !empty($peer);
+}
+
+/**
+ * Reports whether the current request is a POST. Pages check this before
+ * an action that changes state, so the action is covered by Cacti's CSRF
+ * token check, which only applies to POST.
+ *
+ * @return bool True for a POST request.
+ */
+function plugin_webseer_is_post() {
+	return ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+}
+
+/**
  * Validate and store the shared list-page request variables (rows, page,
  * refresh, sort and the optional state and regex filters) under $session.
  *
