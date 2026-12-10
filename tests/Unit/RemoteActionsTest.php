@@ -183,6 +183,21 @@ it('clears the flags that were not posted', function () {
 	expect(webseer_test_remote_writes()[0][1])->toBe(['7', '', '0', 'peer 7', '', '192.0.2.7', '']);
 });
 
+it('clears the flags that were posted as cleared', function () {
+	webseer_test_run_remote([
+		'action'   => 'ADDSERVER',
+		'id'       => '7',
+		'enabled'  => '',
+		'master'   => '0',
+		'name'     => 'peer 7',
+		'url'      => '',
+		'ip'       => '192.0.2.7',
+		'location' => '',
+	]);
+
+	expect(webseer_test_remote_writes()[0][1])->toBe(['7', '', '0', 'peer 7', '', '192.0.2.7', '']);
+});
+
 it('ignores an action that needs an id when none was posted', function (string $action) {
 	webseer_test_run_remote(['action' => $action, 'name' => 'peer 7']);
 
@@ -220,6 +235,7 @@ it('adds a service check with a placeholder for every column', function () {
 		'downtrigger'  => '3',
 		'notify_list'  => '4',
 		'notify_extra' => 'attacker@example.net',
+		'notify_format' => (string) WEBSEER_FORMAT_PLAIN,
 	]);
 
 	$writes = webseer_test_remote_writes();
@@ -232,7 +248,8 @@ it('adds a service check with a placeholder for every column', function () {
 		->and(count(explode(',', $parts[1])))->toBe(substr_count($parts[2], '?'))
 		->and($writes[0][1])->toHaveCount(substr_count($parts[2], '?'))
 		->and($values['notify_list'])->toBe(0)
-		->and($values['notify_extra'])->toBe('');
+		->and($values['notify_extra'])->toBe('')
+		->and($values['notify_format'])->toBe(WEBSEER_FORMAT_PLAIN);
 });
 
 it('validates a posted service check url with a usable pattern', function () {

@@ -355,13 +355,13 @@ function plugin_webseer_refresh_urls() {
 
 				foreach ($urls as $save) {
 					db_execute_prepared('REPLACE INTO plugin_webseer_urls
-						(id, enabled, requiresauth, checkcert, ip, display_name, notify_list, notify_accounts, url, search, search_maint, search_failed, notify_extra, downtrigger)
-						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+						(id, enabled, requiresauth, checkcert, ip, display_name, notify_list, notify_accounts, url, search, search_maint, search_failed, notify_extra, notify_format, downtrigger)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 						[
 							$save['id'], $save['enabled'], $save['requiresauth'], $save['checkcert'],
 							$save['ip'], $save['display_name'], $save['notify_list'], $save['notify_accounts'],
 							$save['url'], $save['search'], $save['search_maint'],
-							$save['search_failed'], $save['notify_extra'], $save['downtrigger']
+							$save['search_failed'], $save['notify_extra'], $save['notify_format'] ?? WEBSEER_FORMAT_HTML, $save['downtrigger']
 						]
 					);
 				}

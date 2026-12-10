@@ -95,19 +95,20 @@ switch ($action) {
 			$save['downtrigger']   = get_filter_request_var('downtrigger');
 			$save['ip']            = get_nfilter_request_var('ip');
 			$save['display_name']  = get_nfilter_request_var('display_name');
+			$save['notify_format'] = (get_nfilter_request_var('notify_format') == WEBSEER_FORMAT_PLAIN ? WEBSEER_FORMAT_PLAIN : WEBSEER_FORMAT_HTML);
 
 			if ($action == 'UPDATEURL') {
 				$id = sql_save($save, 'plugin_webseer_urls', 'id');
 			} else {
 				db_execute_prepared('REPLACE INTO plugin_webseer_urls
 					(id, enabled, requiresauth, proxy_server, checkcert, ip, display_name, notify_list, notify_accounts,
-					url, search, search_maint, search_failed, notify_extra, downtrigger)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+					url, search, search_maint, search_failed, notify_extra, notify_format, downtrigger)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 					[
 						$save['id'], $save['enabled'], $save['requiresauth'], $save['proxy_server'],
 						$save['checkcert'], $save['ip'], $save['display_name'], 0,
 						'', $save['url'], $save['search'], $save['search_maint'],
-						$save['search_failed'], '', $save['downtrigger']
+						$save['search_failed'], '', $save['notify_format'], $save['downtrigger']
 					]
 				);
 			}
@@ -128,9 +129,10 @@ switch ($action) {
 	case 'UPDATESERVER':
 	case 'ADDSERVER':
 		if (isset_request_var('id')) {
+			// The sender posts '' or '0' for a cleared flag, so test the value, not its presence.
 			$save['id']       = get_filter_request_var('id');
-			$save['enabled']  = (isset_request_var('enabled') ? 'on' : '');
-			$save['master']   = (isset_request_var('master') ? '1' : '0');
+			$save['enabled']  = (in_array(get_nfilter_request_var('enabled', ''), ['on', '1'], true) ? 'on' : '');
+			$save['master']   = (in_array(get_nfilter_request_var('master', ''), ['on', '1'], true) ? '1' : '0');
 			$save['name']     = get_nfilter_request_var('name');
 			$save['url']      = get_nfilter_request_var('url');
 			$save['ip']       = get_nfilter_request_var('ip');
