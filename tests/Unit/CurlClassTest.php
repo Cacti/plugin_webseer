@@ -37,6 +37,12 @@ it('does not read a file url a service check points at', function () {
 		->and($cc->data)->not->toContain('webseer-secret-marker');
 });
 
+it('does not post to a server url that is not http', function () {
+	$cc = new cURL(false);
+
+	expect($cc->post('file:///etc/hostname', ['action' => 'HEARTBEAT', 'note' => 'a&b=c']))->toBeFalse();
+});
+
 it('masks the proxy credentials in the debug log', function () {
 	$cc = new cURL(false);
 
