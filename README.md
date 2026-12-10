@@ -12,13 +12,19 @@ plugin so you can setup maintenance schedules so that known times when a service
 is going to be down can be configured so that escallation does not needlessly
 take place during maintenance periods.
 
+## Deprecation notice
+
+webseer is being replaced by
+[plugin_servcheck](https://github.com/Cacti/plugin_servcheck). Please plan
+your migration from webseer to servcheck.
+
 ## Versions and compatibility
 
 This README describes the `develop` source branch.
 
 | Code | Plugin version | Minimum Cacti declared in `INFO` |
 | --- | --- | --- |
-| [Source branch](https://github.com/Cacti/plugin_webseer/blob/develop/INFO) | 3.3 | 1.2.29 |
+| [Source branch](https://github.com/Cacti/plugin_webseer/blob/develop/INFO) | 4.0 | 1.2.29 |
 | [Published v3.2](https://github.com/Cacti/plugin_webseer/releases/tag/v3.2) | 3.2 | 1.2.24 |
 
 Use the published release’s assets and tagged documentation when installing that

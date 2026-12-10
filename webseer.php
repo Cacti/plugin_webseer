@@ -282,6 +282,7 @@ function form_save() {
 	get_filter_request_var('downtrigger');
 	get_filter_request_var('timeout_trigger');
 	get_filter_request_var('compression');
+	get_filter_request_var('notify_format');
 	// ====================================================
 
 	if (isset_request_var('id')) {
@@ -337,6 +338,7 @@ function form_save() {
 	$save['compression']     = get_nfilter_request_var('compression');
 	$save['notify_list']     = get_nfilter_request_var('notify_list');
 	$save['notify_extra']    = get_nfilter_request_var('notify_extra');
+	$save['notify_format']   = (get_request_var('notify_format') == WEBSEER_FORMAT_PLAIN ? WEBSEER_FORMAT_PLAIN : WEBSEER_FORMAT_HTML);
 	$save['downtrigger']     = get_filter_request_var('downtrigger');
 	$save['timeout_trigger'] = get_filter_request_var('timeout_trigger');
 

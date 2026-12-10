@@ -473,7 +473,7 @@ function plugin_webseer_get_users($results, $url, $type) {
 		}
 	}
 
-	$users = explode(',', $to);
+	$users = array_unique(array_filter(preg_split('/[,;\s]+/', $to)));
 
 	foreach ($users as $u) {
 		plugin_webseer_send_email($u, $subject, $message);

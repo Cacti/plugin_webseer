@@ -257,7 +257,7 @@ function plugin_webseer_update_servers() {
 	$servers = db_fetch_assoc('SELECT *
 		FROM plugin_webseer_servers
 		WHERE isme = 0
-		AND enabled = 1');
+		AND enabled IN ("on", "1")');
 
 	if ($servers !== false && cacti_sizeof($servers)) {
 		foreach ($servers as $server) {

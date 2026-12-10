@@ -67,6 +67,7 @@ foreach ($servers as $server) {
 
 				break;
 			case 'ENABLEURL':
+			case 'DISABLEURL':
 				if (isset_request_var('id')) {
 					$id = get_filter_request_var('id');
 					db_execute_prepared('UPDATE plugin_webseer_urls
@@ -79,7 +80,7 @@ foreach ($servers as $server) {
 			case 'ADDURL':
 				if (isset_request_var('id')) {
 					get_filter_request_var('id', FILTER_VALIDATE_INT);
-					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([\w:/\.?=&-+]+)$/']]);
+					get_filter_request_var('url', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '~^([\w:/.?=&\'()*+%#@,;!$\~-]+)$~']]);
 					get_filter_request_var('notify_list', FILTER_VALIDATE_INT);
 					get_filter_request_var('notify_extra', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([a-zA-Z0-9_@,\.\+]+)$/']]);
 					get_filter_request_var('downtrigger', FILTER_VALIDATE_INT);
@@ -108,7 +109,7 @@ foreach ($servers as $server) {
 						db_execute_prepared('REPLACE INTO plugin_webseer_urls
 							(id, enabled, requiresauth, proxy_server, checkcert, ip, display_name, notify_list, notify_accounts,
 							url, search, search_maint, search_failed, notify_extra, downtrigger)
-							VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+							VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 							[
 								$save['id'], $save['enabled'], $save['requiresauth'], $save['proxy_server'],
 								$save['checkcert'], $save['ip'], $save['display_name'], $save['notify_list'],
@@ -127,7 +128,7 @@ foreach ($servers as $server) {
 
 					db_execute_prepared('UPDATE plugin_webseer_servers
 						SET enabled = ? WHERE id = ?',
-						[($action == 'ENABLESERVER' ? 1 : 0), $id]);
+						[($action == 'ENABLESERVER' ? 'on' : ''), $id]);
 				}
 
 				break;
@@ -135,7 +136,7 @@ foreach ($servers as $server) {
 			case 'ADDSERVER':
 				if (isset_request_var('id')) {
 					$save['id']       = get_filter_request_var('id');
-					$save['enabled']  = (isset_request_var('enabled') ? '1' : '0');
+					$save['enabled']  = (isset_request_var('enabled') ? 'on' : '');
 					$save['master']   = (isset_request_var('master') ? '1' : '0');
 					$save['name']     = get_nfilter_request_var('name');
 					$save['url']      = get_nfilter_request_var('url');

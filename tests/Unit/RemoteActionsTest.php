@@ -116,7 +116,7 @@ it('adds a server with the flags that were posted', function () {
 
 	expect(webseer_test_remote_writes())->toBe([[
 		'REPLACE INTO plugin_webseer_servers (id, enabled, master, name, url, ip, location) VALUES (?,?,?,?,?,?,?)',
-		['7', '1', '1', "x', master = '1", 'http://example.org/remote.php', '192.0.2.7', 'rack 4'],
+		['7', 'on', '1', "x', master = '1", 'http://example.org/remote.php', '192.0.2.7', 'rack 4'],
 	]]);
 });
 
@@ -130,32 +130,62 @@ it('clears the flags that were not posted', function () {
 		'location' => '',
 	]);
 
-	expect(webseer_test_remote_writes()[0][1])->toBe(['7', '0', '0', 'peer 7', '', '192.0.2.7', '']);
+	expect(webseer_test_remote_writes()[0][1])->toBe(['7', '', '0', 'peer 7', '', '192.0.2.7', '']);
 });
 
 it('ignores an action that needs an id when none was posted', function (string $action) {
 	webseer_test_run_remote(['action' => $action, 'name' => 'peer 7']);
 
 	expect(webseer_test_remote_writes())->toBe([]);
-})->with(['ENABLEURL', 'ADDURL', 'UPDATEURL', 'ENABLESERVER', 'DISABLESERVER', 'ADDSERVER', 'UPDATESERVER', 'DELETEURL']);
+})->with(['ENABLEURL', 'DISABLEURL', 'ADDURL', 'UPDATEURL', 'ENABLESERVER', 'DISABLESERVER', 'ADDSERVER', 'UPDATESERVER', 'DELETEURL']);
 
-it('enables and disables a server by the posted id', function (string $action, int $enabled) {
+it('enables and disables a server by the posted id', function (string $action, string $enabled) {
 	webseer_test_run_remote(['action' => $action, 'id' => '7']);
 
 	expect(webseer_test_remote_writes())->toBe([
 		['UPDATE plugin_webseer_servers SET enabled = ? WHERE id = ?', [$enabled, '7']],
 	]);
 })->with([
-	['ENABLESERVER', 1],
-	['DISABLESERVER', 0],
+	['ENABLESERVER', 'on'],
+	['DISABLESERVER', ''],
 ]);
 
-it('enables a service check by the posted id', function () {
-	webseer_test_run_remote(['action' => 'ENABLEURL', 'id' => '9']);
+it('enables and disables a service check by the posted id', function (string $action, string $enabled) {
+	webseer_test_run_remote(['action' => $action, 'id' => '9']);
 
 	expect(webseer_test_remote_writes())->toBe([
-		['UPDATE plugin_webseer_urls SET enabled = ? WHERE id = ?', ['on', '9']],
+		['UPDATE plugin_webseer_urls SET enabled = ? WHERE id = ?', [$enabled, '9']],
 	]);
+})->with([
+	['ENABLEURL', 'on'],
+	['DISABLEURL', ''],
+]);
+
+it('adds a service check with a placeholder for every column', function () {
+	webseer_test_run_remote([
+		'action'       => 'ADDURL',
+		'id'           => '9',
+		'url'          => 'https://example.org/status?a=1&b=2',
+		'display_name' => 'status',
+		'downtrigger'  => '3',
+	]);
+
+	$writes = webseer_test_remote_writes();
+
+	preg_match('/\((id,[^)]+)\) VALUES \(([^)]+)\)/', $writes[0][0], $parts);
+
+	expect($writes)->toHaveCount(1)
+		->and(count(explode(',', $parts[1])))->toBe(substr_count($parts[2], '?'))
+		->and($writes[0][1])->toHaveCount(substr_count($parts[2], '?'));
+});
+
+it('validates a posted service check url with a usable pattern', function () {
+	preg_match("/get_filter_request_var\\('url', FILTER_VALIDATE_REGEXP, \\['options' => \\['regexp' => '((?:[^'\\\\]|\\\\.)+)'\\]\\]\\)/", (string) file_get_contents(dirname(__DIR__, 2) . '/remote.php'), $match);
+
+	$pattern = str_replace("\\'", "'", $match[1]);
+
+	expect(filter_var('https://example.org/a-b/c.php?x=1&y=%20#top', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->not->toBeFalse()
+		->and(filter_var("https://example.org/<script>", FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->toBeFalse();
 });
 
 it('deletes a service check and its log by the posted id', function () {
