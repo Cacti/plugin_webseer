@@ -439,7 +439,7 @@ function webseer_edit_url() {
 		$url          = is_array($url) ? $url : [];
 		$header_label = html_escape(__('Query [edit: %s]', $url['url'], 'webseer'));
 	} else {
-		$header_label = __esc('Query [new]', 'webseer');
+		$header_label = __('Query [new]', 'webseer');
 	}
 
 	if (read_config_option('thold_disable_legacy', true) == 'on') {

@@ -741,7 +741,7 @@ function webseer_edit_server() {
 		$server       = is_array($server) ? $server : [];
 		$header_label = html_escape(__('Query [edit: %s]', $server['ip'], 'webseer'));
 	} else {
-		$header_label     = __esc('Query [new]', 'webseer');
+		$header_label     = __('Query [new]', 'webseer');
 		$server['isme']   = '';
 		$server['master'] = '';
 	}

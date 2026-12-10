@@ -220,7 +220,7 @@ function proxy_edit() {
 
 		$proxy['password'] = '';
 	} else {
-		$header_label = __esc('Proxy [new]', 'webseer');
+		$header_label = __('Proxy [new]', 'webseer');
 	}
 
 	top_header();
