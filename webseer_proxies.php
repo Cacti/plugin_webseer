@@ -216,7 +216,7 @@ function proxy_edit() {
 			[get_request_var('id')]);
 
 		$proxy        = is_array($proxy) ? $proxy : [];
-		$header_label = __esc('Proxy [edit: %s]', $proxy['name'] ?? '', 'webseer');
+		$header_label = html_escape(__('Proxy [edit: %s]', $proxy['name'] ?? '', 'webseer'));
 
 		$proxy['password'] = '';
 	} else {

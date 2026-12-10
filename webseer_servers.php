@@ -739,7 +739,7 @@ function webseer_edit_server() {
 	if (!isempty_request_var('id')) {
 		$server       = db_fetch_row_prepared('SELECT * FROM plugin_webseer_servers WHERE id = ?', [get_request_var('id')], false);
 		$server       = is_array($server) ? $server : [];
-		$header_label = __esc('Query [edit: %s]', $server['ip'], 'webseer');
+		$header_label = html_escape(__('Query [edit: %s]', $server['ip'], 'webseer'));
 	} else {
 		$header_label     = __esc('Query [new]', 'webseer');
 		$server['isme']   = '';

@@ -437,7 +437,7 @@ function webseer_edit_url() {
 	if (!isempty_request_var('id')) {
 		$url          = db_fetch_row_prepared('SELECT * FROM plugin_webseer_urls WHERE id = ?', [get_request_var('id')], false);
 		$url          = is_array($url) ? $url : [];
-		$header_label = __esc('Query [edit: %s]', $url['url'], 'webseer');
+		$header_label = html_escape(__('Query [edit: %s]', $url['url'], 'webseer'));
 	} else {
 		$header_label = __esc('Query [new]', 'webseer');
 	}

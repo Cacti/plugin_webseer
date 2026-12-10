@@ -241,7 +241,7 @@ it('validates a posted service check url with a usable pattern', function () {
 	$pattern = str_replace("\\'", "'", $match[1]);
 
 	expect(filter_var('https://example.org/a-b/c.php?x=1&y=%20#top', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->not->toBeFalse()
-		->and(filter_var('http://192.0.2.5:8080/', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->not->toBeFalse()
+		->and(filter_var('HTTPS://192.0.2.5:8080/', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->not->toBeFalse()
 		->and(filter_var("https://example.org/<script>", FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->toBeFalse()
 		->and(filter_var('file:///etc/passwd', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->toBeFalse()
 		->and(filter_var('gopher://127.0.0.1:6379/_x', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => $pattern]]))->toBeFalse()

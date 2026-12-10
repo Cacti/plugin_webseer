@@ -72,7 +72,7 @@ function plugin_webseer_remote_peer_allowed($method, $ip) {
 		return false;
 	}
 
-	if (preg_match('/^(127\.|::1$|::ffff:127\.)/i', $ip)) {
+	if (preg_match('/^(?:127\..*|::1|::ffff:127\..*)$/i', $ip)) {
 		return false;
 	}
 
