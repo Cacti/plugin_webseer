@@ -1,5 +1,9 @@
 # ChangeLog
 
+--- develop ---
+
+* issue#125: Show one Notify Accounts picker when editing a website
+
 --- 4.0 ---
 
 * security: Identify remote webseer servers by their real connection address (`REMOTE_ADDR`) instead of the client-supplied `X-Forwarded-For` header, so an unauthenticated request can no longer pass `remote.php`'s server check by naming a registered server's IP address (GHSA-4mjw-jrmh-qq7r)

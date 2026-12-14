@@ -422,6 +422,7 @@ $webseer_url_fields = [
 	'notify_accounts' => [
 		'friendly_name' => __('Notify Accounts', 'webseer'),
 		'method'        => 'drop_multi',
+		'class'         => 'multiselect',
 		'description'   => __('This is a listing of accounts that will be notified when this website goes down.', 'webseer'),
 		'array'         => $webseer_notify_accounts,
 		'value'         => '|arg1:notify_accounts|',

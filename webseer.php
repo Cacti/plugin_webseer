@@ -453,7 +453,7 @@ function webseer_edit_url() {
 
 	draw_edit_form(
 		[
-			'config' => ['form_name' => 'chk'],
+			'config' => ['no_form_tag' => true],
 			'fields' => inject_form_variables($webseer_url_fields, $url)
 		]
 	);
