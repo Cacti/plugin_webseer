@@ -171,11 +171,6 @@ $unmeasured_allowlist = [
 	'webseer_process.php',
 	'poller_webseer.php',
 	'remote.php',
-	// Pure option/label data declarations (no functions). Its only executable
-	// statement is a top-level require, which every suite pulls in at Pest's
-	// test-collection phase (before any coverage window opens), so it can never
-	// be attributed to a test. Excluded from the coverage <source> set.
-	'includes/arrays.php',
 ];
 $unmeasured            = array_values(array_diff(array_keys($changed), array_keys($measured)));
 $unexpected_unmeasured = array_values(array_diff($unmeasured, $unmeasured_allowlist));
