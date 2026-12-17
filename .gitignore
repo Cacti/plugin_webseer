@@ -21,7 +21,8 @@
 
 *.swp
 .DS_Store
-locales/po/*.mo
-locales/LC_MESSAGES/*.mo
 .omc/
-locales/po/*.po
+
+# PHPUnit cache and coverage output (phpunit.xml cacheDirectory; coverage/clover.xml)
+/.phpunit.cache/
+/coverage/
