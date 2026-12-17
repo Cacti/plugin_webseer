@@ -24,7 +24,9 @@ This README describes the `develop` source branch.
 
 | Code | Plugin version | Minimum Cacti declared in `INFO` |
 | --- | --- | --- |
-| [Source branch](https://github.com/Cacti/plugin_webseer/blob/develop/INFO) | 4.0 | 1.2.29 |
+| [Source branch](https://github.com/Cacti/plugin_webseer/blob/develop/INFO) | 4.0.1 | 1.2.29 |
+| [Published v4.0.1](https://github.com/Cacti/plugin_webseer/releases/tag/v4.0.1) | 4.0.1 | 1.2.29 |
+| [Published v4.0](https://github.com/Cacti/plugin_webseer/releases/tag/v4.0) | 4.0 | 1.2.29 |
 | [Published v3.2](https://github.com/Cacti/plugin_webseer/releases/tag/v3.2) | 3.2 | 1.2.24 |
 
 Use the published release’s assets and tagged documentation when installing that
