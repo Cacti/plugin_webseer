@@ -48,6 +48,8 @@ jobs:
       # HTTP entry points already listed in tests/bin/patch-coverage.php.
       coverage_unmeasured: |
         webseer.php
+        webseer_proxies.php
+        webseer_servers.php
       plugin_checks: |
         php tests/bin/validate-manifest.php
         if [ -n "$BASE_REF" ]; then php tests/bin/check-i18n-pot.php "$BASE_REF"; fi

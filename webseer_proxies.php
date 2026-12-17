@@ -65,6 +65,11 @@ switch (get_request_var('action')) {
 function proxy_form_actions() {
 	global $webseer_actions_proxy;
 
+	if (!plugin_webseer_is_post()) {
+		header('Location: webseer_proxies.php?header=false');
+		exit;
+	}
+
 	// if we are to save this form, instead of display it
 	if (isset_request_var('selected_items')) {
 		$selected_items = sanitize_unserialize_selected_items(get_nfilter_request_var('selected_items'));
