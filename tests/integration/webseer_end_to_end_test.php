@@ -325,7 +325,7 @@ function webseer_e2e_script(string $script, array $args = [], array $env = [], s
  * @return array{status: int, output: string}
  */
 function webseer_e2e_remote(array $fields): array {
-	$prepend = webseer_e2e_config()['cacti'] . '/plugins/webseer/tests/Integration/remote-request.php';
+	$prepend = webseer_e2e_config()['cacti'] . '/plugins/webseer/tests/integration/remote-request.php';
 
 	return webseer_e2e_script(
 		'remote.php',
@@ -442,7 +442,7 @@ describe('remote.php', function () {
 	 * Other webseer servers POST their fields to remote.php, but the script
 	 * includes cli_check.php. Cacti answers a web request for it with 404,
 	 * and global.php stops a CLI-only script that has request variables.
-	 * These tests pin that transport down; tests/Unit/RemoteActionsTest.php
+	 * These tests pin that transport down; tests/unit/remote_actions_test.php
 	 * covers what each action does with its fields.
 	 */
 	beforeEach(function () {
