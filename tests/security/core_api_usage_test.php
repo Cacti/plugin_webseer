@@ -9,7 +9,7 @@
 
 /*
  * The entry points below run only inside a live Cacti, so their behavior is
- * covered by tests/Integration/WebseerEndToEndTest.php. Where that behavior
+ * covered by tests/integration/webseer_end_to_end_test.php. Where that behavior
  * is the same with or without the core API (an escaped value and a bound
  * one return the same rows), these checks keep the core API in place.
  */
