@@ -85,9 +85,27 @@ function cacti_sizeof($array) {
 	return is_array($array) ? count($array) : 0;
 }
 
-function array_to_sql_or($array, $column) {
-	return $column . ' IN (' . implode(',', array_map('intval', $array)) . ')';
+/*
+ * The SQL a handler builds depends on Cacti's own array_to_sql_or(), so the
+ * function is copied from the Cacti checkout the suite runs against instead of
+ * being re-implemented here. It only needs db_qstr(), which quotes the value
+ * without a connection.
+ */
+function db_qstr($value) {
+	return "'" . addslashes((string) $value) . "'";
 }
+
+$webseer_core_database = (string) file_get_contents($config['base_path'] . '/lib/database.php');
+
+if (!preg_match('/^function array_to_sql_or\s*\(.*?^}\n/ms', $webseer_core_database, $webseer_core_function)) {
+	throw new RuntimeException('array_to_sql_or() not found in the Cacti checkout');
+}
+
+$webseer_core_file = sys_get_temp_dir() . '/webseer-array-to-sql-or-' . getmypid() . '.php';
+
+file_put_contents($webseer_core_file, "<?php\n" . $webseer_core_function[0]);
+require $webseer_core_file;
+unlink($webseer_core_file);
 
 function db_table_exists($table) {
 	return false;

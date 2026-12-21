@@ -98,7 +98,7 @@ dataset('webseer bulk actions', [
 	'proxy delete' => [
 		'webseer_proxies.php',
 		['action' => 'actions', 'drp_action' => '1', 'selected_items' => serialize(['3'])],
-		['fn' => 'db_execute', 'args' => ['DELETE FROM plugin_webseer_proxies WHERE id IN (3)']],
+		['fn' => 'db_execute', 'args' => ["DELETE FROM plugin_webseer_proxies WHERE (id IN('3'))"]],
 	],
 ]);
 
