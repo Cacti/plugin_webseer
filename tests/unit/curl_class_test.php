@@ -154,4 +154,46 @@ describe('a check of a web service', function () {
 		expect($got['result'])->toBe(1)
 			->and($got['error'])->toBe('');
 	});
+
+	it('connects to the IP address of the check and asks for the host of its URL', function () {
+		$port = $GLOBALS['__webseer_check_server']['port'];
+		$got  = webseer_test_check(['url' => "http://check.invalid:$port/", 'ip' => '127.0.0.1']);
+
+		expect($got['error'])->toBe('')
+			->and($got['data'])->toContain("Host: check.invalid:$port");
+	});
+
+	it('keeps the IP address after a redirect to the same host, and only then', function () {
+		$port = $GLOBALS['__webseer_check_server']['port'];
+		$same = webseer_test_check(['url' => "http://check.invalid:$port/?" . http_build_query(['status' => 302, 'to' => "http://check.invalid:$port/?body=moved"]), 'ip' => '127.0.0.1', 'search' => 'moved']);
+		$else = webseer_test_check(['url' => "http://check.invalid:$port/?" . http_build_query(['status' => 302, 'to' => "http://other.invalid:$port/?body=moved"]), 'ip' => '127.0.0.1', 'search' => 'moved']);
+
+		expect($same['result'])->toBe(1)
+			->and($else['result'])->toBe(0)
+			->and($else['error'])->toContain('other.invalid');
+	});
+
+	it('connects to an IPv6 address', function (string $ip) {
+		$server = webseer_test_start_server('[::1]');
+
+		if ($server === null) {
+			$this->markTestSkipped('This host has no IPv6 loopback address.');
+		}
+
+		$got = webseer_test_check(['url' => 'http://check.invalid:' . $server['port'] . '/', 'ip' => $ip]);
+
+		proc_terminate($server['process']);
+		proc_close($server['process']);
+
+		expect($got['error'])->toBe('')
+			->and($got['data'])->toContain('Host: check.invalid:' . $server['port']);
+	})->with(['::1', '[::1]']);
+
+	it('is down when its IP address is not one', function () {
+		$port = $GLOBALS['__webseer_check_server']['port'];
+		$got  = webseer_test_check(['url' => "http://127.0.0.1:$port/", 'ip' => '127.0.0.1:80:80']);
+
+		expect($got['result'])->toBe(0)
+			->and($got['error'])->not->toBe('');
+	});
 });

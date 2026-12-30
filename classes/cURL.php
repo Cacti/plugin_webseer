@@ -308,6 +308,20 @@ class cURL {
 			$proxy_opts = [];
 		}
 
+		// Connect to the check's own address instead of the one DNS gives for
+		// the host of its URL. This holds for every port of that host, so also
+		// after a redirect from http to https. A proxy finds the host itself.
+		$ip       = trim($host['ip'] ?? '');
+		$url_host = parse_url($url, PHP_URL_HOST);
+
+		if ($ip != '' && $this->proxy_hostname == '' && is_string($url_host)) {
+			if (strpos($ip, ':') !== false && $ip[0] != '[') {
+				$ip = '[' . $ip . ']';
+			}
+
+			$options[CURLOPT_CONNECT_TO] = [$url_host . '::' . $ip . ':'];
+		}
+
 		// Verify the certificate by default; only skip verification when
 		// the host explicitly opted out via an unchecked 'checkcert' field.
 		// A missing 'checkcert' key (malformed/legacy row) also verifies.
