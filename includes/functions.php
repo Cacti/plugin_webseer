@@ -85,13 +85,13 @@ function plugin_webseer_run_end($start, $interval) {
  * @param int   $interval      The poller interval in seconds.
  * @param int   $check_seconds The longest time the check takes.
  *
- * @return float The time. A check that takes longer than the whole run can
- *               still start in the first seconds, and goes on after the run.
+ * @return float The time. A check that can take longer still starts in the
+ *               first half of the run, and goes on after it.
  */
 function plugin_webseer_last_start($start, $interval, $check_seconds) {
 	$run = plugin_webseer_run_end($start, $interval) - $start;
 
-	return $start + max($run - $check_seconds, $run / 5);
+	return $start + max($run - $check_seconds, $run / 2);
 }
 
 /**

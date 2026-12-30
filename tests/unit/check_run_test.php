@@ -33,11 +33,12 @@ describe('the time of a run', function () {
 		expect($check)->toBeGreaterThan(3 * $timeout)
 			->and($last)->toBeGreaterThan(0.9)
 			->and($last + $check)->toBeLessThan($interval);
-	})->with([[60, 4], [60, 10], [300, 4], [300, 10], [30, 3]]);
+	})->with([[60, 4], [60, 8], [300, 4], [300, 8], [30, 3], [30, 4]]);
 
-	it('starts a check that takes longer than the whole run only at its beginning', function () {
-		expect(plugin_webseer_last_start(1000.0, 10, 33))->toBe(1001.6)
-			->and(plugin_webseer_last_start(1000.0, 30, 33))->toBe(1005.6);
+	it('starts a check that can take most of the run, or longer, in its first half', function () {
+		expect(plugin_webseer_last_start(1000.0, 10, 33))->toBe(1004.0)
+			->and(plugin_webseer_last_start(1000.0, 30, 33))->toBe(1014.0)
+			->and(plugin_webseer_last_start(1000.0, 60, 33))->toBe(1027.5);
 	});
 
 	it('uses the default Time Out for a check without one', function () {
