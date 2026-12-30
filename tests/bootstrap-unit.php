@@ -113,6 +113,18 @@ function webseer_test_reset_db_mocks() {
 }
 
 /**
+ * The address of a web service on this machine that a test starts itself.
+ *
+ * @param string $host   Its host, with the port when it has one.
+ * @param string $scheme How it is asked.
+ *
+ * @return string The URL of its first page.
+ */
+function webseer_test_address($host, $scheme = 'http') {
+	return $scheme . '://' . $host . '/';
+}
+
+/**
  * Records a stubbed db_* call and resolves it against any queued fixtures.
  * Most-recently-registered fixture wins, so a test can override an earlier
  * default without it winning by being checked first.

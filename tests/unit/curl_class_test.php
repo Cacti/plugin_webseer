@@ -90,10 +90,31 @@ function webseer_test_start_server(string $address): ?array {
 }
 
 /**
+ * The path that asks the test web service for an answer.
+ *
+ * @param array<string, int|string> $answer The status, the body, the end after more dots, and the host to redirect to.
+ */
+function webseer_test_path(array $answer): string {
+	$known = require dirname(__DIR__) . '/support/check_answers.php';
+
+	foreach (['body' => 'texts', 'end' => 'texts', 'to' => 'hosts'] as $name => $list) {
+		if (isset($answer[$name])) {
+			$number = array_search($answer[$name], $known[$list], true);
+
+			expect($number)->toBeInt();
+
+			$answer[$name] = $number;
+		}
+	}
+
+	return '?' . http_build_query($answer);
+}
+
+/**
  * Checks the test web service once.
  *
  * @param array<string, mixed> $check  Fields of the service check.
- * @param array<string, mixed> $answer The status, body and Location to answer with.
+ * @param array<string, mixed> $answer What the service answers with, see webseer_test_path().
  *
  * @return array{result: int, error: string, data: string, cut: bool, received: float}
  */
@@ -101,7 +122,7 @@ function webseer_test_check(array $check, array $answer = []): array {
 	$server = $GLOBALS['__webseer_check_server'];
 
 	$check += [
-		'url'             => 'http://127.0.0.1:' . $server['port'] . '/?' . http_build_query($answer),
+		'url'             => webseer_test_address('127.0.0.1:' . $server['port']) . webseer_test_path($answer),
 		'ip'              => '',
 		'search'          => '',
 		'search_maint'    => '',
@@ -169,10 +190,10 @@ describe('a check of a web service', function () {
 			->and($got['cut'])->toBe($cut);
 	})->with([
 		'search string at the end'    => [['search' => 'All is well'], ['end' => 'All is well'], 0, 'The answer is longer than 8 MB', true],
-		'failed string at the end'    => [['search_failed' => 'Down'], ['end' => 'Down'], 0, 'The answer is longer than 8 MB', true],
-		'maintenance string at the end' => [['search' => 'All is well', 'search_maint' => 'Work'], ['end' => 'Work'], 0, 'The answer is longer than 8 MB', true],
-		'failed string at the start'  => [['search_failed' => 'Down'], ['body' => 'Down'], 0, 'Failure Search string found', false],
-		'maintenance string at the start' => [['search' => 'All is well', 'search_maint' => 'Work'], ['body' => 'Work'], 1, '', false],
+		'failed string at the end'    => [['search_failed' => 'Database is down'], ['end' => 'Database is down'], 0, 'The answer is longer than 8 MB', true],
+		'maintenance string at the end' => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['end' => 'Back soon'], 0, 'The answer is longer than 8 MB', true],
+		'failed string at the start'  => [['search_failed' => 'Database is down'], ['body' => 'Database is down'], 0, 'Failure Search string found', false],
+		'maintenance string at the start' => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['body' => 'Back soon'], 1, '', false],
 		'nothing to look for'         => [[], [], 1, '', false],
 		'an error page'               => [['search' => 'All is well'], ['status' => 500], 0, 'HTTP ERROR: The requested URL returned error: 500', false],
 	]);
@@ -196,16 +217,16 @@ describe('a check of a web service', function () {
 
 	it('connects to the IP address of the check and asks for the host of its URL', function () {
 		$port = $GLOBALS['__webseer_check_server']['port'];
-		$got  = webseer_test_check(['url' => "http://check.invalid:$port/", 'ip' => '127.0.0.1']);
+		$got  = webseer_test_check(['url' => webseer_test_address("check.invalid:$port"), 'ip' => '127.0.0.1']);
 
 		expect($got['error'])->toBe('')
-			->and($got['data'])->toContain("Host: check.invalid:$port");
+			->and($got['data'])->toContain('Host: check.invalid');
 	});
 
 	it('keeps the IP address after a redirect to the same host, and only then', function () {
 		$port = $GLOBALS['__webseer_check_server']['port'];
-		$same = webseer_test_check(['url' => "http://check.invalid:$port/?" . http_build_query(['status' => 302, 'to' => "http://check.invalid:$port/?body=moved"]), 'ip' => '127.0.0.1', 'search' => 'moved']);
-		$else = webseer_test_check(['url' => "http://check.invalid:$port/?" . http_build_query(['status' => 302, 'to' => "http://other.invalid:$port/?body=moved"]), 'ip' => '127.0.0.1', 'search' => 'moved']);
+		$same = webseer_test_check(['url' => webseer_test_address("check.invalid:$port") . webseer_test_path(['status' => 302, 'to' => 'check.invalid']), 'ip' => '127.0.0.1', 'search' => 'moved']);
+		$else = webseer_test_check(['url' => webseer_test_address("check.invalid:$port") . webseer_test_path(['status' => 302, 'to' => 'other.invalid']), 'ip' => '127.0.0.1', 'search' => 'moved']);
 
 		expect($same['result'])->toBe(1)
 			->and($else['result'])->toBe(0)
@@ -219,13 +240,13 @@ describe('a check of a web service', function () {
 			$this->markTestSkipped('This host has no IPv6 loopback address.');
 		}
 
-		$got = webseer_test_check(['url' => 'http://check.invalid:' . $server['port'] . '/', 'ip' => $ip]);
+		$got = webseer_test_check(['url' => webseer_test_address('check.invalid:' . $server['port']), 'ip' => $ip]);
 
 		proc_terminate($server['process']);
 		proc_close($server['process']);
 
 		expect($got['error'])->toBe('')
-			->and($got['data'])->toContain('Host: check.invalid:' . $server['port']);
+			->and($got['data'])->toContain('Host: check.invalid');
 	})->with(['::1', '[::1]']);
 
 	it('leaves the IP address of the check aside when it has a proxy', function () {
@@ -233,7 +254,7 @@ describe('a check of a web service', function () {
 
 		// The test server stands in for the proxy; nothing listens at the IP address
 		$cc = new cURL(false, '', WEBSEER_COMPRESSION_NONE, '127.0.0.1', [
-			'url' => 'http://check.invalid/?body=found', 'ip' => '127.0.0.2', 'search' => 'found', 'search_maint' => '', 'search_failed' => '',
+			'url' => webseer_test_address('check.invalid') . webseer_test_path(['body' => 'found']), 'ip' => '127.0.0.2', 'search' => 'found', 'search_maint' => '', 'search_failed' => '',
 			'requiresauth' => '', 'checkcert' => 'on', 'timeout_trigger' => 3,
 		]);
 
@@ -247,7 +268,7 @@ describe('a check of a web service', function () {
 
 	it('is down when its IP address is not one', function () {
 		$port = $GLOBALS['__webseer_check_server']['port'];
-		$got  = webseer_test_check(['url' => "http://127.0.0.1:$port/", 'ip' => '127.0.0.1:80:80']);
+		$got  = webseer_test_check(['url' => webseer_test_address("127.0.0.1:$port"), 'ip' => '127.0.0.1:80:80']);
 
 		expect($got['result'])->toBe(0)
 			->and($got['error'])->not->toBe('');

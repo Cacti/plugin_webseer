@@ -719,7 +719,7 @@ describe('webseer_process.php', function () {
 
 	it('is made at the time of its first try', function () {
 		$service = stream_socket_server('tcp://127.0.0.1:0');
-		$id      = webseer_e2e_add_url(['url' => 'http://' . stream_socket_get_name($service, false) . '/', 'timeout_trigger' => 1]);
+		$id      = webseer_e2e_add_url(['url' => webseer_test_address((string) stream_socket_get_name($service, false)), 'timeout_trigger' => 1]);
 		$start   = time();
 
 		webseer_e2e_script('webseer_process.php', ['--id=' . $id]);
@@ -977,7 +977,7 @@ describe('poller_webseer.php', function () {
 	it('does not keep the other checks waiting for a slow one', function () {
 		// Three tries of five seconds are longer than a run of eight, and still go on when the next one has started its last check
 		$service = stream_socket_server('tcp://127.0.0.1:0');
-		$slow    = webseer_e2e_add_url(['url' => 'http://' . stream_socket_get_name($service, false) . '/', 'timeout_trigger' => 5]);
+		$slow    = webseer_e2e_add_url(['url' => webseer_test_address((string) stream_socket_get_name($service, false)), 'timeout_trigger' => 5]);
 		$fast    = webseer_e2e_add_url([]);
 		$failed  = 'SELECT COUNT(*) FROM plugin_webseer_servers_log WHERE url_id = ?';
 
@@ -1030,7 +1030,7 @@ describe('poller_webseer.php', function () {
 	it('starts the check made longest ago first, and logs those it has no time for', function () {
 		// This service takes connections and never answers
 		$service = stream_socket_server('tcp://127.0.0.1:0');
-		$url     = 'http://' . stream_socket_get_name($service, false) . '/';
+		$url     = webseer_test_address((string) stream_socket_get_name($service, false));
 		$new     = webseer_e2e_add_url(['url' => $url, 'timeout_trigger' => 3, 'lastcheck' => '2020-01-02 00:00:00']);
 		$old     = webseer_e2e_add_url(['url' => $url, 'timeout_trigger' => 3, 'lastcheck' => '2020-01-01 00:00:00']);
 
