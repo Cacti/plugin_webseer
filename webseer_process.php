@@ -148,13 +148,9 @@ if ($url['url'] != '') {
 					$proxy = is_array($proxy) ? $proxy : [];
 
 					if (cacti_sizeof($proxy)) {
-						$cc->proxy_hostname = $proxy['hostname'];
-
-						if ($url['type'] == 'http') {
-							$cc->proxy_http_port  = $proxy['http_port'];
-						} else {
-							$cc->proxy_https_port = $proxy['https_port'];
-						}
+						$cc->proxy_hostname   = $proxy['hostname'];
+						$cc->proxy_http_port  = $proxy['http_port'];
+						$cc->proxy_https_port = $proxy['https_port'];
 
 						if ($proxy['username'] != '') {
 							$cc->proxy_username = $proxy['username'];

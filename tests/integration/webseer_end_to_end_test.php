@@ -542,6 +542,33 @@ describe('webseer_process.php notifications', function () {
 });
 
 // ------------------------------------------------------------------
+// webseer_process.php, proxy
+// ------------------------------------------------------------------
+
+describe('webseer_process.php proxy', function () {
+	it('uses the proxy port for the scheme of the URL', function (string $scheme, string $column, string $request) {
+		$proxy = stream_socket_server('tcp://127.0.0.1:0');
+		$port  = (int) substr(strrchr(stream_socket_get_name($proxy, false), ':'), 1);
+		$ports = array_merge(['http_port' => 9, 'https_port' => 9], [$column => $port]);
+
+		webseer_e2e_exec("INSERT INTO plugin_webseer_proxies (id, name, hostname, http_port, https_port, username, password) VALUES (5, 'e2e-proxy', '127.0.0.1', ?, ?, '', '')", array_values($ports));
+
+		$id = webseer_e2e_add_url(['url' => $scheme . '://check.invalid/', 'proxy_server' => 5, 'timeout_trigger' => 1]);
+
+		// The proxy never answers; the system accepts the connection and keeps what was sent
+		$run    = webseer_e2e_script('webseer_process.php', ['--id=' . $id]);
+		$client = stream_socket_accept($proxy, 5);
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and($client)->toBeResource()
+			->and(fgets($client))->toStartWith($request);
+	})->with([
+		'http'  => ['http', 'http_port', 'GET http://check.invalid/'],
+		'https' => ['https', 'https_port', 'CONNECT check.invalid:443'],
+	]);
+});
+
+// ------------------------------------------------------------------
 // poller_webseer.php
 // ------------------------------------------------------------------
 
