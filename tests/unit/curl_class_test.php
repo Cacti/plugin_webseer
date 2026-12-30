@@ -200,6 +200,23 @@ describe('a check of a web service', function () {
 			->and($got['data'])->toContain('Host: check.invalid:' . $server['port']);
 	})->with(['::1', '[::1]']);
 
+	it('leaves the IP address of the check aside when it has a proxy', function () {
+		$server = $GLOBALS['__webseer_check_server'];
+
+		// The test server stands in for the proxy; nothing listens at the IP address
+		$cc = new cURL(false, '', WEBSEER_COMPRESSION_NONE, '127.0.0.1', [
+			'url' => 'http://check.invalid/?body=found', 'ip' => '127.0.0.2', 'search' => 'found', 'search_maint' => '', 'search_failed' => '',
+			'requiresauth' => '', 'checkcert' => 'on', 'timeout_trigger' => 3,
+		]);
+
+		$cc->proxy_http_port = $server['port'];
+
+		$results = $cc->get();
+
+		expect($results['error'])->toBe('')
+			->and($results['result'])->toBe(1);
+	});
+
 	it('is down when its IP address is not one', function () {
 		$port = $GLOBALS['__webseer_check_server']['port'];
 		$got  = webseer_test_check(['url' => "http://127.0.0.1:$port/", 'ip' => '127.0.0.1:80:80']);
