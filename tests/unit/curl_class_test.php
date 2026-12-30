@@ -136,6 +136,9 @@ describe('a check of a web service', function () {
 		'search string found'                    => [['search' => 'All is well'], ['body' => 'All is well'], 1, ''],
 		'search string missing'                  => [['search' => 'All is well'], ['body' => 'Hello'], 0, 'Search string not found'],
 		'maintenance string found'               => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['body' => 'Back soon'], 1, ''],
+		'maintenance string on an error page'    => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['status' => 503, 'body' => 'Back soon'], 1, ''],
+		'error page without the maintenance one' => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['status' => 503, 'body' => 'All is well'], 0, 'HTTP ERROR: The requested URL returned error: 503'],
+		'error page without a search string'     => [[], ['status' => 503, 'body' => 'Hello'], 0, 'HTTP ERROR: The requested URL returned error: 503'],
 		'no search string'                       => [[], ['body' => 'Hello'], 1, ''],
 		'no search string, only for maintenance' => [['search_maint' => 'Back soon'], ['body' => 'Hello'], 1, ''],
 		'no search string, error page'           => [[], ['status' => 500], 0, 'HTTP ERROR: The requested URL returned error: 500'],
@@ -147,6 +150,14 @@ describe('a check of a web service', function () {
 		'failed string missing'                  => [['search_failed' => 'Database is down'], ['body' => 'Hello'], 1, ''],
 		'failed string missing, search string too' => [['search' => 'All is well', 'search_failed' => 'Database is down'], ['body' => 'Hello'], 1, ''],
 	]);
+
+	it('reads only the first part of a long answer', function () {
+		$got = webseer_test_check(['search' => 'All is well'], ['body' => 'All is well', 'more' => WEBSEER_ANSWER_READ]);
+
+		expect($got['result'])->toBe(1)
+			->and($got['error'])->toBe('')
+			->and(strlen($got['data']))->toBe(WEBSEER_ANSWER_READ);
+	});
 
 	it('ignores a web service that does not answer when only the failed string counts', function () {
 		$got = webseer_test_check(['url' => 'http://127.0.0.1:9/', 'search_failed' => 'Database is down']);

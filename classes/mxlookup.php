@@ -41,21 +41,25 @@ class mxlookup {
 	 * when a new mxlookup object is constructed, e.g. from this plugin's
 	 * 'dns' type service checks.
 	 *
-	 * @param string $domain The domain name to look up.
-	 * @param string $dns    The DNS server IP address to query; defaults
-	 *                       to '4.2.2.1'.
+	 * @param string $domain  The domain name to look up.
+	 * @param string $dns     The DNS server IP address to query; defaults
+	 *                        to '4.2.2.1'.
+	 * @param int    $timeout The seconds to wait for the answer; defaults
+	 *                        to 4.
 	 *
 	 * @return void
 	 */
-	function __construct($domain, $dns = '4.2.2.1') {
+	function __construct($domain, $dns = '4.2.2.1', $timeout = 4) {
 		$this->QNAME($domain);
 		$this->pack_dns_packet();
 
-		$dns_socket = fsockopen("udp://$dns", 53);
+		$dns_socket = fsockopen("udp://$dns", 53, $errno, $error, max(1, $timeout));
 
 		if ($dns_socket === false) {
 			return;
 		}
+
+		stream_set_timeout($dns_socket, max(1, $timeout));
 
 		fwrite($dns_socket, $this->dns_packet, strlen($this->dns_packet));
 
