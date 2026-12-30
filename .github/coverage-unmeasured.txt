@@ -1,0 +1,6 @@
+# Production PHP files a unit process cannot load, so they never appear in the
+# Clover report. The shared plugin CI workflow exempts them from its changed-line
+# coverage gate. One path or glob per line, relative to the plugin root.
+
+poller_webseer.php   # command line script that loads Cacti; the end-to-end tests run it
+webseer_process.php  # command line script that loads Cacti; the end-to-end tests run it

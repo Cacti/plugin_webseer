@@ -492,7 +492,41 @@ describe('webseer_process.php notifications', function () {
 		webseer_e2e_setting('settings_how', '1');
 		webseer_e2e_setting('settings_from_email', 'e2e-from@example.org');
 		webseer_e2e_setting('settings_from_name', '');
+
+		$this->mail = webseer_e2e_mail_program('');
 	});
+
+	afterEach(function () {
+		// Not set in a skipped test
+		if (isset($this->mail)) {
+			array_map('unlink', glob($this->mail . '*') ?: []);
+		}
+	});
+
+	/**
+	 * Makes a program that takes mails as sendmail does and keeps them in a file.
+	 *
+	 * @param string $php What else the program does.
+	 *
+	 * @return string The program; the mails are in the file of that name with .txt.
+	 */
+	function webseer_e2e_mail_program(string $php): string {
+		$program = (string) tempnam(sys_get_temp_dir(), 'webseer-sendmail');
+
+		file_put_contents($program, '#!' . PHP_BINARY . "\n<?php file_put_contents(__FILE__ . '.txt', file_get_contents('php://stdin'), FILE_APPEND); " . $php);
+		chmod($program, 0755);
+
+		return $program;
+	}
+
+	/**
+	 * Runs one check, with the program that takes its mails.
+	 *
+	 * @return array{status: int, output: string}
+	 */
+	function webseer_e2e_mail_check(int $id, string $program): array {
+		return webseer_e2e_script('webseer_process.php', ['--id=' . $id, '--debug'], [], '-d sendmail_path=' . escapeshellarg($program));
+	}
 
 	/**
 	 * Runs one check of a service that is down and was up before, so the
@@ -501,7 +535,7 @@ describe('webseer_process.php notifications', function () {
 	 *
 	 * @return string[]
 	 */
-	function webseer_e2e_notified(string $accounts): array {
+	function webseer_e2e_notified(string $accounts, string $program): array {
 		$id = webseer_e2e_add_url([
 			'notify_accounts' => $accounts,
 			'result'          => 1,
@@ -509,7 +543,7 @@ describe('webseer_process.php notifications', function () {
 			'lastcheck'       => date('Y-m-d H:i:s', time() - 60),
 		]);
 
-		$run = webseer_e2e_script('webseer_process.php', ['--id=' . $id]);
+		$run = webseer_e2e_mail_check($id, $program);
 
 		expect($run['status'])->toBe(0, $run['output'])
 			->and(webseer_e2e_cell('SELECT triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe(1);
@@ -524,20 +558,62 @@ describe('webseer_process.php notifications', function () {
 	}
 
 	it('mails exactly the contacts listed on the check', function () {
-		expect(webseer_e2e_notified('11,13'))->toBe(['e2e-a@example.org', 'e2e-c@example.org']);
+		expect(webseer_e2e_notified('11,13', $this->mail))->toBe(['e2e-a@example.org', 'e2e-c@example.org']);
 	});
 
 	it('mails a single listed contact', function () {
-		expect(webseer_e2e_notified('12'))->toBe(['e2e-b@example.org']);
+		expect(webseer_e2e_notified('12', $this->mail))->toBe(['e2e-b@example.org']);
 	});
 
 	it('treats the stored list as ids only, never as SQL', function () {
-		expect(webseer_e2e_notified('11) OR (1=1'))->toBe(['e2e-a@example.org']);
+		expect(webseer_e2e_notified('11) OR (1=1', $this->mail))->toBe(['e2e-a@example.org']);
 	});
 
 	it('logs that nobody is notified when the listed ids match no contact', function () {
-		expect(webseer_e2e_notified('99'))->toBe([])
+		expect(webseer_e2e_notified('99', $this->mail))->toBe([])
 			->and(webseer_e2e_log_since_mark())->toContain('No users to send WEBSEER Notification for e2e-check');
+	});
+
+	/**
+	 * Adds a check of a service that is down and was up before.
+	 *
+	 * @param array<string, mixed> $fields
+	 */
+	function webseer_e2e_add_down(array $fields = []): int {
+		return webseer_e2e_add_url($fields + ['notify_accounts' => '11', 'result' => 1, 'downtrigger' => 1, 'lastcheck' => date('Y-m-d H:i:s', time() - 60)]);
+	}
+
+	it('stores the state before it mails, and mails without the login of the URL', function () {
+		$config = webseer_e2e_config();
+		$id     = webseer_e2e_add_down(['display_name' => '', 'url' => 'http://monitor:s3cret@127.0.0.1:9/status']);
+		$state  = $this->mail . '.state';
+
+		$program = webseer_e2e_mail_program('$pdo = new PDO(' . implode(', ', array_map(fn ($key) => var_export($config[$key], true), ['dsn', 'user', 'pass'])) . '); '
+			. 'file_put_contents(' . var_export($state, true) . ', $pdo->query("SELECT triggered FROM plugin_webseer_urls WHERE id = ' . $id . '")->fetchColumn() . " " . $pdo->query("SELECT COUNT(*) FROM plugin_webseer_processes")->fetchColumn());');
+
+		$run  = webseer_e2e_mail_check($id, $program);
+		$mail = (string) file_get_contents($program . '.txt');
+
+		array_map('unlink', glob($program . '*') ?: []);
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and(file_get_contents($state))->toBe('1 0')
+			->and($mail)->toContain('***@127.0.0.1:9/status')->not->toContain('s3cret')
+			->and(webseer_e2e_log_since_mark())->toContain('***@127.0.0.1:9/status')->not->toContain('s3cret');
+	});
+
+	it('mails with the next check when no mail could be sent', function () {
+		$id = webseer_e2e_add_down();
+
+		webseer_e2e_mail_check($id, '/no-sendmail');
+
+		expect(webseer_e2e_rows('SELECT result, triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe([['result' => 0, 'triggered' => 0]]);
+
+		webseer_e2e_mail_check($id, $this->mail);
+		webseer_e2e_mail_check($id, $this->mail);
+
+		expect(substr_count((string) file_get_contents($this->mail . '.txt'), 'Subject: Site Down'))->toBe(1)
+			->and(webseer_e2e_cell('SELECT triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe(1);
 	});
 });
 
@@ -618,6 +694,45 @@ describe('poller_webseer.php', function () {
 
 		expect($run['status'])->toBe(0, $run['output'])
 			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBeGreaterThan(0);
+	});
+
+	it('starts no check while the previous run works', function () {
+		$id = webseer_e2e_add_url([]);
+
+		webseer_e2e_setting('path_php_binary', PHP_BINARY);
+
+		expect(webseer_e2e_cell("SELECT GET_LOCK(CONCAT('webseer.1.', DATABASE()), 0)"))->toBe(1);
+
+		$run = webseer_e2e_script('poller_webseer.php');
+
+		webseer_e2e_cell("SELECT RELEASE_LOCK(CONCAT('webseer.1.', DATABASE()))");
+
+		expect($run['status'])->toBe(0)
+			->and($run['output'])->toContain('The previous run has not ended')->not->toContain('Running Service Checks')
+			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe(0);
+	});
+
+	it('starts the check made longest ago first, and logs those it has no time for', function () {
+		// This service takes connections and never answers
+		$service = stream_socket_server('tcp://127.0.0.1:0');
+		$url     = 'http://' . stream_socket_get_name($service, false) . '/';
+		$new     = webseer_e2e_add_url(['url' => $url, 'timeout_trigger' => 3, 'lastcheck' => '2020-01-02 00:00:00']);
+		$old     = webseer_e2e_add_url(['url' => $url, 'timeout_trigger' => 3, 'lastcheck' => '2020-01-01 00:00:00']);
+
+		// One place is left, and only in the first second of so short a run
+		for ($i = 1; $i <= 11; $i++) {
+			webseer_e2e_exec('INSERT INTO plugin_webseer_processes (url_id, poller_id, pid, time) VALUES (?, 1, ?, NOW() - INTERVAL 5 SECOND)', [$old + $i, $i]);
+		}
+
+		webseer_e2e_setting('path_php_binary', PHP_BINARY);
+		webseer_e2e_setting('poller_interval', '10');
+
+		$run = webseer_e2e_script('poller_webseer.php');
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and(webseer_e2e_log_since_mark())->toContain('no time left to start 1 of 2 Service Checks')
+			->and(webseer_e2e_cell('SELECT lastcheck FROM plugin_webseer_urls WHERE id = ?', [$new]))->toBe('2020-01-02 00:00:00')
+			->and(webseer_e2e_cell('SELECT lastcheck FROM plugin_webseer_urls WHERE id = ?', [$old]))->not->toBe('2020-01-01 00:00:00');
 	});
 });
 

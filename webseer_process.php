@@ -33,8 +33,6 @@ if (str_contains($dir, 'plugins')) {
 require('./include/cli_check.php');
 require_once($config['base_path'] . '/plugins/webseer/includes/functions.php');
 
-ini_set('max_execution_time', '21');
-
 // process calling arguments
 $parms = $_SERVER['argv'];
 array_shift($parms);
@@ -102,9 +100,14 @@ $url = db_fetch_row_prepared('SELECT *
 $url = is_array($url) ? $url : [];
 
 if (!cacti_sizeof($url)) {
+	plugin_webseer_check_ended($url_id);
+
 	print "ERROR: URL is not Found\n";
 	exit(1);
 }
+
+// Every try can use the whole Time Out; the mails have a time of their own
+set_time_limit(plugin_webseer_check_seconds($url) + 60);
 
 if (api_plugin_is_enabled('maint')) {
 	if (file_exists($config['base_path'] . '/plugins/maint/includes/functions.php')) {
@@ -119,19 +122,21 @@ if (api_plugin_is_enabled('maint')) {
 if (function_exists('plugin_maint_check_webseer_url')) {
 	if (plugin_maint_check_webseer_url($url_id)) {
 		plugin_webseer_debug('Maintenance schedule active, skipped ' , $url);
+		plugin_webseer_check_ended($url_id);
 		exit(0);
 	}
 }
 
 $url['debug_type'] = 'Url';
-register_startup($url_id, $url['poller_id']);
+plugin_webseer_check_started($url_id, $url['poller_id']);
+
+$sendemail = false;
+$results   = [];
 
 if ($url['url'] != '') {
-	// attempt to get results 3 times before exiting
-	$x       = 0;
-	$results = [];
+	$x = 0;
 
-	while ($x < 3) {
+	while ($x < WEBSEER_CHECK_TRIES) {
 		plugin_webseer_debug('Service Check Number ' . $x, $url);
 
 		switch ($url['type']) {
@@ -211,8 +216,6 @@ if ($url['url'] != '') {
 	if (strtotime($url['lastcheck']) > 0 && (($url['result'] != '' && $url['result'] != $results['result']) || $url['failures'] > 0 || $url['triggered'] == 1)) {
 		plugin_webseer_debug('Checking for trigger', $url);
 
-		$sendemail = false;
-
 		if ($results['result'] == 0) {
 			$url['failures']++;
 
@@ -243,38 +246,17 @@ if ($url['url'] != '') {
 				$results['options']['speed_download']
 			]
 		);
-
-		if ($sendemail) {
-			plugin_webseer_debug('Time to send email to admins', $url);
-
-			if (plugin_webseer_amimaster()) {
-				if ($url['notify_format'] == WEBSEER_FORMAT_PLAIN) {
-					plugin_webseer_get_users($results, $url, 'text');
-				} else {
-					plugin_webseer_get_users($results, $url, '');
-				}
-			}
-		}
 	} else {
 		plugin_webseer_debug('Not checking for trigger', $url);
 	}
 
 	plugin_webseer_debug('Updating Statistics', $url);
 
-	db_execute_prepared('UPDATE plugin_webseer_urls
-		SET result = ?, triggered = ?, failures = ?,
-		lastcheck = ?, error = ?, http_code = ?, total_time = ?, namelookup_time = ?,
-		connect_time = ?, redirect_time = ?, redirect_count = ?, speed_download = ?,
-		size_download = ?, debug = ?
-		WHERE id = ?',
-		[$results['result'], $url['triggered'], $url['failures'], date('Y-m-d H:i:s', $results['time']),
-			$results['error'], $results['options']['http_code'], $results['options']['total_time'],
-			$results['options']['namelookup_time'], $results['options']['connect_time'],
-			$results['options']['redirect_time'], $results['options']['redirect_count'],
-			$results['options']['speed_download'], $results['options']['size_download'],
-			$results['data'], $url['id']
-		]
-	);
+	if (!plugin_webseer_save_state($url, $results)) {
+		cacti_log('ERROR: WebSeer could not store the state of Service Check[' . $url['id'] . '], so it sends no mail about it.', false, 'WEBSEER');
+
+		$sendemail = false;
+	}
 
 	if ($results['result'] == 0) {
 		$save                    = [];
@@ -315,7 +297,20 @@ if ($url['url'] != '') {
 }
 
 // register process end
-register_shutdown($url_id, $url['poller_id']);
+plugin_webseer_check_ended($url_id);
+
+// The state is stored by now, so a mail is not sent again by the next check
+if ($sendemail && plugin_webseer_amimaster()) {
+	plugin_webseer_debug('Time to send email to admins', $url);
+
+	if (!plugin_webseer_get_users($results, $url, $url['notify_format'] == WEBSEER_FORMAT_PLAIN ? 'text' : '')) {
+		// No mail went out, so the next check tries again
+		db_execute_prepared('UPDATE plugin_webseer_urls
+			SET triggered = ?
+			WHERE id = ?',
+			[1 - $url['triggered'], $url['id']]);
+	}
+}
 
 // purge old entries from the log
 
@@ -324,41 +319,6 @@ db_execute_prepared('DELETE FROM plugin_webseer_servers_log
 	[time() - (86400 * 90)]);
 
 // exit
-
-/**
- * Records this worker process's pid in plugin_webseer_processes so it
- * can be tracked/detected as running. Called from this script's main
- * flow before performing a URL's service check.
- *
- * @param int $url_id    The plugin_webseer_urls.id being checked.
- * @param int $poller_id The poller id this check is running on.
- *
- * @return void
- */
-function register_startup($url_id, $poller_id) {
-	db_execute_prepared('INSERT INTO plugin_webseer_processes
-		(url_id, poller_id, pid, time)
-		VALUES(?, ?, ?, NOW())',
-		[$url_id, $poller_id, getmypid()]);
-}
-
-/**
- * Removes this worker process's tracking row from
- * plugin_webseer_processes. Called from this script's main flow after a
- * URL's service check completes.
- *
- * @param int $url_id    The plugin_webseer_urls.id that was checked.
- * @param int $poller_id The poller id this check ran on.
- *
- * @return void
- */
-function register_shutdown($url_id, $poller_id) {
-	db_execute_prepared('DELETE FROM plugin_webseer_processes
-		WHERE url_id = ?
-		AND poller_id = ?
-		AND pid = ?',
-		[$url_id, $poller_id, getmypid()], false);
-}
 
 /**
  * Resolves a service check's configured notification recipients
@@ -374,7 +334,7 @@ function register_shutdown($url_id, $poller_id) {
  * @param string $type    'text' to send a plain-text message, anything
  *                        else to send the richer HTML message.
  *
- * @return void
+ * @return bool False when no mail could be sent to any recipient.
  *
  * @global array $httperrors Map of HTTP status codes to their
  *                           descriptions, used in the HTML message body.
@@ -396,10 +356,14 @@ function plugin_webseer_get_users($results, $url, $type) {
 	if ($users == '' && isset($url['notify_extra']) && $url['notify_extra'] == '' && $url['notify_list'] <= 0) {
 		cacti_log('ERROR: No users to send WEBSEER Notification for ' . $url['display_name'], false, 'WEBSEER');
 
-		return;
+		return true;
 	}
 
 	$to = $users;
+
+	$url['url']          = plugin_webseer_hide_logins($url['url']);
+	$url['display_name'] = plugin_webseer_hide_logins($url['display_name']);
+	$results['error']    = plugin_webseer_hide_logins($results['error']);
 
 	if (read_config_option('thold_disable_legacy') == 'on' && ($to != '' || $url['notify_extra'] != '')) {
 		cacti_log(sprintf('WARNING: WebSeer Service Check %s has individual Emails specified and Disable Legacy Notification is Enabled.', $url['display_name']), false, 'WEBSEER');
@@ -471,9 +435,16 @@ function plugin_webseer_get_users($results, $url, $type) {
 
 	$users = array_unique(array_filter(preg_split('/[,;\s]+/', $to)));
 
+	$sent = !cacti_sizeof($users);
+
 	foreach ($users as $u) {
-		plugin_webseer_send_email($u, $subject, $message);
+		// A mail server that does not answer takes its time for each of them
+		set_time_limit(60);
+
+		$sent = plugin_webseer_send_email($u, $subject, $message) || $sent;
 	}
+
+	return $sent;
 }
 
 /**
@@ -555,7 +526,7 @@ function plugin_webseer_whoami() {
  *                        stripped-tags plain-text alternative is
  *                        derived from it automatically.
  *
- * @return void
+ * @return bool True when it was sent.
  */
 function plugin_webseer_send_email($to, $subject, $message) {
 	$from_name  = read_config_option('settings_from_name');
@@ -578,7 +549,7 @@ function plugin_webseer_send_email($to, $subject, $message) {
 
 	$message_text = html_entity_decode(strip_tags($message), ENT_QUOTES, 'UTF-8');
 
-	mailer($from, $to, '', '', '', $subject, $message, $message_text, '', $headers);
+	return mailer($from, $to, '', '', '', $subject, $message, $message_text, '', $headers) == '';
 }
 
 /**
