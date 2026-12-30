@@ -165,7 +165,7 @@ function plugin_webseer_running_checks($poller_id) {
 		LEFT JOIN plugin_webseer_urls AS u
 		ON u.id = p.url_id
 		WHERE p.poller_id = ?
-		AND p.time < NOW() - INTERVAL (? * GREATEST(IFNULL(u.timeout_trigger, 4), 1) + ?) SECOND',
+		AND p.time < FROM_UNIXTIME(UNIX_TIMESTAMP() - ? * GREATEST(IFNULL(u.timeout_trigger, 4), 1) - ?)',
 		[$poller_id, WEBSEER_CHECK_TRIES, WEBSEER_CHECK_SPARE]);
 
 	$running = db_fetch_assoc_prepared('SELECT url_id
@@ -233,10 +233,9 @@ function plugin_webseer_down_since($poller_id, $urls, $interval) {
 		+ 2 * max(array_map('plugin_webseer_check_seconds', $urls));
 
 	$oldest = time() - $turns;
-	$bound  = $oldest - 60 * max(array_column($urls, 'downtrigger'));
+	$params = [$poller_id, plugin_webseer_stored_since($oldest - 60 * max(array_column($urls, 'downtrigger')))];
 
-	// The plain bounds let the database use the indexes of a long history
-	$down = db_fetch_assoc_prepared('SELECT u.id, UNIX_TIMESTAMP(MIN(l.lastcheck)) AS since
+	$failures = db_fetch_assoc_prepared('SELECT l.url_id, l.lastcheck
 		FROM plugin_webseer_urls AS u
 		INNER JOIN plugin_webseer_servers_log AS l
 		ON l.url_id = u.id
@@ -244,21 +243,112 @@ function plugin_webseer_down_since($poller_id, $urls, $interval) {
 		AND u.enabled = "on"
 		AND u.result = 0
 		AND u.triggered = 0
-		AND l.server = ?
-		AND l.lastcheck > FROM_UNIXTIME(?)
-		AND UNIX_TIMESTAMP(l.lastcheck) > ? - u.downtrigger * 60
-		AND NOT EXISTS (
-			SELECT 1
-			FROM plugin_webseer_urls_log AS up
-			WHERE up.url_id = u.id
-			AND up.result = 1
-			AND up.lastcheck > FROM_UNIXTIME(?)
-			AND up.lastcheck >= l.lastcheck
-		)
-		GROUP BY u.id',
-		[$poller_id, plugin_webseer_whoami(), $bound, $oldest, $bound]);
+		AND l.lastcheck > ?
+		AND l.server = ?',
+		array_merge($params, [plugin_webseer_whoami()]));
 
-	return is_array($down) ? array_map('intval', array_column($down, 'since', 'id')) : [];
+	if (!cacti_sizeof($failures)) {
+		return [];
+	}
+
+	$answers = db_fetch_assoc_prepared('SELECT l.url_id, l.lastcheck
+		FROM plugin_webseer_urls AS u
+		INNER JOIN plugin_webseer_urls_log AS l
+		ON l.url_id = u.id
+		WHERE u.poller_id = ?
+		AND u.enabled = "on"
+		AND u.result = 0
+		AND u.triggered = 0
+		AND l.lastcheck > ?
+		AND l.result = 1',
+		$params);
+
+	$after = [];
+
+	foreach ($urls as $url) {
+		$after[$url['id']] = $oldest - $url['downtrigger'] * 60;
+	}
+
+	foreach (is_array($answers) ? $answers : [] as $row) {
+		$after[$row['url_id']] = max($after[$row['url_id']] ?? 0, plugin_webseer_stored_time($row['lastcheck']));
+	}
+
+	$since = [];
+
+	foreach ($failures as $row) {
+		$time = plugin_webseer_stored_time($row['lastcheck']);
+
+		if (isset($after[$row['url_id']]) && $time > $after[$row['url_id']]) {
+			$since[$row['url_id']] = min($since[$row['url_id']] ?? $time, $time);
+		}
+	}
+
+	return $since;
+}
+
+/**
+ * Counts the failed checks of a service since a time. This server compares
+ * its own ones in the time zone it stored them in. Those of another server
+ * are compared by the database, as their time zone is not known here.
+ *
+ * @param int $url_id The plugin_webseer_urls.id.
+ * @param int $since  Older ones do not count.
+ *
+ * @return int The number of failed checks.
+ */
+function plugin_webseer_count_failures($url_id, $since) {
+	$server = plugin_webseer_whoami();
+
+	$own = db_fetch_assoc_prepared('SELECT lastcheck
+		FROM plugin_webseer_servers_log
+		WHERE url_id = ?
+		AND server = ?
+		AND lastcheck > ?',
+		[$url_id, $server, plugin_webseer_stored_since($since)]);
+
+	$others = db_fetch_cell_prepared('SELECT COUNT(url_id)
+		FROM plugin_webseer_servers_log
+		WHERE url_id = ?
+		AND server != ?
+		AND UNIX_TIMESTAMP(lastcheck) > ?',
+		[$url_id, $server, $since]);
+
+	$own = array_filter(is_array($own) ? $own : [], fn ($row) => plugin_webseer_stored_time($row['lastcheck']) > $since);
+
+	return cacti_sizeof($own) + (int) $others;
+}
+
+/**
+ * The time of a check as this server stored it, in the time zone of PHP. The
+ * database can have another one, so UNIX_TIMESTAMP() does not tell it. In the
+ * hour that repeats when daylight saving ends it is the last one that is not
+ * in the future.
+ *
+ * @param string $stored The lastcheck of a check this server made.
+ *
+ * @return int The Unix time, 0 for a service that was never checked.
+ */
+function plugin_webseer_stored_time($stored) {
+	$time = (int) strtotime($stored);
+
+	if (date('Y-m-d H:i:s', $time + 3600) === $stored && $time + 3600 <= time()) {
+		$time += 3600;
+	}
+
+	return max(0, $time);
+}
+
+/**
+ * A time as the database compares it with the lastcheck of the checks this
+ * server made. It is an hour early, so none is missed when daylight saving
+ * ends; plugin_webseer_stored_time() then tells which ones count.
+ *
+ * @param int $time The Unix time.
+ *
+ * @return string The bound for lastcheck.
+ */
+function plugin_webseer_stored_since($time) {
+	return date('Y-m-d H:i:s', $time - 3600);
 }
 
 /**
@@ -307,7 +397,7 @@ function plugin_webseer_order_checks($urls, $since, $runs, $interval) {
 		}
 
 		$down   = $since[$url['id']];
-		$before = array_filter($runs, fn ($run) => $run <= strtotime($url['lastcheck']));
+		$before = array_filter($runs, fn ($run) => $run <= plugin_webseer_stored_time($url['lastcheck']));
 
 		if (plugin_webseer_alert_due($url, $down, $runs, $interval)) {
 			$url['alert_from'] = $down;

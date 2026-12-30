@@ -212,11 +212,7 @@ if ($url['url'] != '') {
 
 	$tf = ($ts * ($url['downtrigger'] - 1)) + 1;
 
-	$url['failures'] = db_fetch_cell_prepared('SELECT COUNT(url_id)
-		FROM plugin_webseer_servers_log
-		WHERE UNIX_TIMESTAMP(lastcheck) > ?
-		AND url_id = ?',
-		[$t, $url['id']]);
+	$url['failures'] = plugin_webseer_count_failures($url['id'], $t);
 
 	plugin_webseer_debug('pi:' . $pi . ', t:' . $t . ' (' . date('Y-m-d H:i:s', $t) . '), lc:' . $lc . ' (' . date('Y-m-d H:i:s', $lc) . '), ts:' . $ts . ', tf:' . $tf, $url);
 
@@ -335,8 +331,8 @@ if ($sendemail && plugin_webseer_amimaster()) {
 // purge old entries from the log
 
 db_execute_prepared('DELETE FROM plugin_webseer_servers_log
-	WHERE lastcheck < FROM_UNIXTIME(?)',
-	[time() - (86400 * 90)]);
+	WHERE lastcheck < ?',
+	[date('Y-m-d H:i:s', time() - (86400 * 90))]);
 
 // exit
 

@@ -132,22 +132,77 @@ describe('the turns of the checks', function () {
 	});
 
 	it('are asked for with the first failure since the service was up', function () {
+		$now = time();
+		$ago = fn (int $seconds) => ['url_id' => '7', 'lastcheck' => date('Y-m-d H:i:s', $now - $seconds)];
+
 		webseer_test_mock_db('db_fetch_cell_prepared', 'plugin_webseer_servers', '6');
-		webseer_test_mock_db('db_fetch_assoc_prepared', 'MIN(l.lastcheck)', [['id' => '7', 'since' => '1001']]);
 
-		expect(plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30))->toBe([7 => 1001])
-			->and(webseer_test_statements()[1][1])->toHaveCount(5)
-			->and(webseer_test_statements()[1][1][4])->toBe(webseer_test_statements()[1][1][2])
-			->and(array_slice(webseer_test_statements()[1][1], 0, 2))->toBe([2, '6'])
-			// two turns of two runs, and twice the time of the check
-			->and(time() - webseer_test_statements()[1][1][3])->toBeGreaterThanOrEqual(150)->toBeLessThan(155)
-			// and its Trigger, as a bound the index can be used for
-			->and(webseer_test_statements()[1][1][3] - webseer_test_statements()[1][1][2])->toBe(180);
+		$since = function (array|false $failures, array|false $answers): array {
+			webseer_test_mock_db('db_fetch_assoc_prepared', 'plugin_webseer_servers_log', $failures);
+			webseer_test_mock_db('db_fetch_assoc_prepared', 'plugin_webseer_urls_log', $answers);
 
-		webseer_test_mock_db('db_fetch_assoc_prepared', 'MIN(l.lastcheck)', false);
+			return plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30);
+		};
 
-		expect(plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30))->toBe([])
+		// Two turns of two runs, twice the time of the check and its Trigger are 330 seconds
+		expect($since([$ago(30), $ago(300), $ago(400)], []))->toBe([7 => $now - 300])
+			->and($since([$ago(30), $ago(300)], [$ago(100), $ago(200)]))->toBe([7 => $now - 30])
+			->and($since([$ago(300)], [$ago(100)]))->toBe([])
+			->and($since([$ago(300)], false))->toBe([7 => $now - 300])
+			->and($since([['url_id' => '8'] + $ago(30)], []))->toBe([])
+			->and($since(false, []))->toBe([])
 			->and(plugin_webseer_down_since(2, [], 30))->toBe([]);
+
+		$statements = webseer_test_statements();
+
+		expect($statements[1][1])->toBe([2, $statements[2][1][1], '6'])
+			->and(time() - 3600 - strtotime($statements[2][1][1]))->toBeGreaterThanOrEqual(330)->toBeLessThan(335);
+	});
+
+	it('count the failures of this server in its own time zone', function () {
+		$now = time();
+
+		webseer_test_mock_db('db_fetch_cell_prepared', 'SELECT id', '6');
+		webseer_test_mock_db('db_fetch_cell_prepared', 'server != ?', '2');
+		webseer_test_mock_db('db_fetch_assoc_prepared', 'server = ?', array_map(fn ($ago) => ['lastcheck' => date('Y-m-d H:i:s', $now - $ago)], [10, 170, 190, 3000]));
+
+		expect(plugin_webseer_count_failures(7, $now - 180))->toBe(4)
+			->and(webseer_test_statements()[1][1])->toBe([7, '6', date('Y-m-d H:i:s', $now - 3780)])
+			->and(webseer_test_statements()[2][1])->toBe([7, '6', $now - 180]);
+
+		webseer_test_mock_db('db_fetch_assoc_prepared', 'server = ?', false);
+		webseer_test_mock_db('db_fetch_cell_prepared', 'server != ?', false);
+
+		expect(plugin_webseer_count_failures(7, $now - 180))->toBe(0);
+	});
+});
+
+describe('the time of a stored check', function () {
+	beforeEach(function () {
+		$this->zone = date_default_timezone_get();
+	});
+
+	afterEach(function () {
+		date_default_timezone_set($this->zone);
+	});
+
+	it('is read in the time zone of PHP', function (string $zone, string $stored, string $time) {
+		date_default_timezone_set($zone);
+
+		expect(plugin_webseer_stored_time($stored))->toBe(strtotime($time));
+	})->with([
+		['America/New_York', '2025-12-30 05:00:00', '2025-12-30 10:00:00 UTC'],
+		['Asia/Tokyo', '2025-12-30 19:00:00', '2025-12-30 10:00:00 UTC'],
+		'last one of the hour that repeats' => ['America/New_York', '2025-11-02 01:30:00', '2025-11-02 06:30:00 UTC'],
+		'first one while the last is in the future' => ['America/New_York', '2037-11-01 01:30:00', '2037-11-01 05:30:00 UTC'],
+		'never checked'                     => ['America/New_York', '0000-00-00 00:00:00', '1970-01-01 00:00:00 UTC'],
+	]);
+
+	it('has a bound that leaves out no check when an hour repeats', function () {
+		date_default_timezone_set('America/New_York');
+
+		// Five minutes before 01:05 of the second time are 01:00, and before 01:00 is 01:55 of the first time
+		expect(plugin_webseer_stored_since(strtotime('2025-11-02 05:55:00 UTC')))->toBe('2025-11-02 00:55:00');
 	});
 });
 

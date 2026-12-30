@@ -110,11 +110,11 @@ $t = time() - (86400 * 30);
 
 if ($poller_id == 1) {
 	db_execute_prepared('DELETE FROM plugin_webseer_urls_log
-		WHERE lastcheck < FROM_UNIXTIME(?)',
-		[$t]);
+		WHERE lastcheck < ?',
+		[date('Y-m-d H:i:s', $t)]);
 
 	db_execute('DELETE FROM plugin_webseer_processes
-		WHERE time < NOW() - INTERVAL 1 HOUR');
+		WHERE time < FROM_UNIXTIME(UNIX_TIMESTAMP() - 3600)');
 }
 
 // The check made longest ago goes first, so one that had no turn in this run is early in the next
@@ -213,7 +213,8 @@ set_config_option('stats_webseer_' . $poller_id, $stats);
 function plugin_webseer_register_server() {
 	global $config;
 
-	$lastcheck = date('Y-m-d H:i:s');
+	// The checks write it with NOW() too
+	$lastcheck = db_fetch_cell('SELECT NOW()');
 
 	if (function_exists('gethostname')) {
 		$hostname = gethostname();

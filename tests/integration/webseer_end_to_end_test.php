@@ -269,6 +269,51 @@ function webseer_e2e_setting(string $name, string $value): void {
 	webseer_e2e_exec('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
 }
 
+/**
+ * When a service was last checked. The scripts store it in the time zone of
+ * PHP, so the database cannot tell when its own zone is another one.
+ *
+ * @return int The Unix time, 0 when it was never checked.
+ */
+function webseer_e2e_checked(int $id, string $table = 'plugin_webseer_urls', string $column = 'id'): int {
+	return max(0, (int) strtotime((string) webseer_e2e_cell("SELECT lastcheck FROM $table WHERE $column = ?", [$id])));
+}
+
+/**
+ * Gives this test and the scripts it runs, with all they start, a time zone
+ * that differs from that of the database by these hours; null puts it back.
+ */
+function webseer_e2e_time_zone(?int $hours): void {
+	static $zone = null;
+
+	$zone ??= date_default_timezone_get();
+	$dir    = sys_get_temp_dir() . '/webseer-e2e-zone-' . getmypid();
+
+	if ($hours === null) {
+		date_default_timezone_set($zone);
+		putenv('PHP_INI_SCAN_DIR');
+
+		if (is_dir($dir)) {
+			unlink($dir . '/zone.ini');
+			rmdir($dir);
+		}
+
+		return;
+	}
+
+	$hours += (int) webseer_e2e_cell('SELECT TIMESTAMPDIFF(HOUR, UTC_TIMESTAMP(), NOW())');
+	$hours -= $hours > 14 ? 24 : 0;
+	$hours += $hours < -12 ? 24 : 0;
+
+	// The sign of these names is the other way round
+	$name = sprintf('Etc/GMT%+d', -$hours);
+
+	mkdir($dir, 0700);
+	file_put_contents($dir . '/zone.ini', 'date.timezone = "' . $name . '"');
+	date_default_timezone_set($name);
+	putenv('PHP_INI_SCAN_DIR=' . PATH_SEPARATOR . $dir);
+}
+
 function webseer_e2e_add_self(): void {
 	webseer_e2e_exec("INSERT INTO plugin_webseer_servers (enabled, isme, master, name, url, ip, location) VALUES (1, 1, 1, 'e2e-self', '', ?, '')", [gethostbyname(gethostname())]);
 }
@@ -660,12 +705,12 @@ describe('webseer_process.php', function () {
 		proc_close($server);
 		unlink($router);
 
-		$row = webseer_e2e_rows('SELECT result, triggered, error, UNIX_TIMESTAMP(lastcheck) AS checked FROM plugin_webseer_urls WHERE id = ?', [$id])[0];
+		$row = webseer_e2e_rows('SELECT result, triggered, error FROM plugin_webseer_urls WHERE id = ?', [$id])[0];
 
 		expect($run['status'])->toBe(0, $run['output'])
 			->and([$row['result'], $row['triggered']])->toBe([$before, 0])
 			->and($row['error'])->toContain('longer than 8 MB')
-			->and(time() - $row['checked'])->toBeLessThan(30)
+			->and(time() - webseer_e2e_checked($id))->toBeLessThan(30)
 			->and(webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_servers_log'))->toBe(0)
 			->and(webseer_e2e_log_since_mark())->toContain('stays ' . ($before === 1 ? 'up' : 'down'));
 	})->with([1, 0]);
@@ -679,8 +724,8 @@ describe('webseer_process.php', function () {
 
 		// Three tries of a second each
 		expect(time() - $start)->toBeGreaterThanOrEqual(3)
-			->and(webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_servers_log WHERE url_id = ?', [$id]) - $start)->toBeLessThan(2)
-			->and(webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]) - $start)->toBeLessThan(2);
+			->and(webseer_e2e_checked($id, 'plugin_webseer_servers_log', 'url_id') - $start)->toBeLessThan(2)
+			->and(webseer_e2e_checked($id) - $start)->toBeLessThan(2);
 	});
 
 	it('has the time for each of its tries', function () {
@@ -728,6 +773,10 @@ describe('webseer_process.php proxy', function () {
 // ------------------------------------------------------------------
 
 describe('poller_webseer.php', function () {
+	afterEach(function () {
+		webseer_e2e_time_zone(null);
+	});
+
 	it('starts a check process for each enabled service check', function () {
 		$on  = webseer_e2e_add_url(['display_name' => 'e2e-on']);
 		$off = webseer_e2e_add_url(['display_name' => 'e2e-off', 'enabled' => '']);
@@ -741,7 +790,7 @@ describe('poller_webseer.php', function () {
 		// The checks run in the background; wait for the enabled one to finish
 		$deadline = time() + 60;
 
-		while (time() < $deadline && (int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$on]) <= 0) {
+		while (time() < $deadline && webseer_e2e_checked($on) <= 0) {
 			usleep(250000);
 		}
 
@@ -750,8 +799,8 @@ describe('poller_webseer.php', function () {
 			usleep(250000);
 		}
 
-		expect((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$on]))->toBeGreaterThan(0)
-			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$off]))->toBe(0);
+		expect(webseer_e2e_checked($on))->toBeGreaterThan(0)
+			->and(webseer_e2e_checked($off))->toBe(0);
 	});
 
 	it('waits for a free place instead of leaving a check out', function () {
@@ -767,12 +816,12 @@ describe('poller_webseer.php', function () {
 		$run      = webseer_e2e_script('poller_webseer.php');
 		$deadline = time() + 30;
 
-		while (time() < $deadline && ((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]) <= 0 || (int) webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_processes') > 0)) {
+		while (time() < $deadline && (webseer_e2e_checked($id) <= 0 || (int) webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_processes') > 0)) {
 			usleep(250000);
 		}
 
 		expect($run['status'])->toBe(0, $run['output'])
-			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBeGreaterThan(0);
+			->and(webseer_e2e_checked($id))->toBeGreaterThan(0);
 	});
 
 	/**
@@ -820,7 +869,9 @@ describe('poller_webseer.php', function () {
 		webseer_e2e_setting('webseer_runs_1', implode(',', array_map(fn ($run) => (int) $run - $seconds, array_filter(explode(',', $runs)))));
 	}
 
-	it('reports every service of a large outage once, in the run its Trigger is reached or as soon as it has a turn', function (int $checks, int $interval, int $turns, array $reported) {
+	it('reports every service of a large outage once, in the run its Trigger is reached or as soon as it has a turn', function (int $checks, int $interval, int $turns, array $reported, ?int $zone) {
+		webseer_e2e_time_zone($zone);
+
 		$mail = webseer_e2e_mail_program('');
 		$php  = webseer_e2e_limited_php($turns, $mail);
 
@@ -864,10 +915,13 @@ describe('poller_webseer.php', function () {
 			->and(substr_count($mails, 'Subject: Site Recovered'))->toBe($checks);
 	})->with([
 		// Three minutes are the sixth run in a row with 30 seconds, and the third one with 60
-		'40 checks, 30 seconds' => [40, 30, 24, [0, 0, 0, 0, 0, 24, 40]],
-		'80 checks, 30 seconds' => [80, 30, 24, [0, 0, 0, 0, 0, 24, 48, 72, 80]],
-		'80 checks, 60 seconds' => [80, 60, 48, [0, 0, 48, 80]],
-		'all in every run'      => [12, 30, 24, [0, 0, 0, 0, 0, 12]],
+		'40 checks, 30 seconds' => [40, 30, 24, [0, 0, 0, 0, 0, 24, 40], null],
+		'80 checks, 30 seconds' => [80, 30, 24, [0, 0, 0, 0, 0, 24, 48, 72, 80], null],
+		'80 checks, 60 seconds' => [80, 60, 48, [0, 0, 48, 80], null],
+		'all in every run'      => [12, 30, 24, [0, 0, 0, 0, 0, 12], null],
+		// PHP has another time zone than the database
+		'PHP 5 hours behind'    => [6, 30, 4, [0, 0, 0, 0, 0, 4, 6], -5],
+		'PHP 9 hours ahead'     => [6, 30, 4, [0, 0, 0, 0, 0, 4, 6], 9],
 	]);
 
 	it('counts a service as down only since it was last up', function (?int $up, int $triggered) {
@@ -875,13 +929,13 @@ describe('poller_webseer.php', function () {
 
 		webseer_e2e_add_self();
 
-		$fail = fn (int $ago) => webseer_e2e_exec("INSERT INTO plugin_webseer_servers_log (url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, (SELECT id FROM plugin_webseer_servers), NOW() - INTERVAL $ago SECOND, 0, 0, '', 0, 0, 0, 0, 0, 0, 0)", [$id]);
+		$fail = fn (int $ago) => webseer_e2e_exec("INSERT INTO plugin_webseer_servers_log (url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, (SELECT id FROM plugin_webseer_servers), ?, 0, 0, '', 0, 0, 0, 0, 0, 0, 0)", [$id, date('Y-m-d H:i:s', time() - $ago)]);
 
 		$fail(170);
 		$fail(30);
 
 		if ($up !== null) {
-			webseer_e2e_exec("INSERT INTO plugin_webseer_urls_log (url_id, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, NOW() - INTERVAL $up SECOND, 1, 200, '', 0, 0, 0, 0, 0, 0, 0)", [$id]);
+			webseer_e2e_exec("INSERT INTO plugin_webseer_urls_log (url_id, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, ?, 1, 200, '', 0, 0, 0, 0, 0, 0, 0)", [$id, date('Y-m-d H:i:s', time() - $up)]);
 		}
 
 		webseer_e2e_setting('path_php_binary', PHP_BINARY);
@@ -923,7 +977,7 @@ describe('poller_webseer.php', function () {
 		}
 
 		// The slow check was not started again while it worked, and is not taken for one without time
-		$times = array_column(webseer_e2e_rows('SELECT UNIX_TIMESTAMP(lastcheck) AS at FROM plugin_webseer_servers_log WHERE url_id = ? ORDER BY id', [$slow]), 'at');
+		$times = array_map('strtotime', array_column(webseer_e2e_rows('SELECT lastcheck FROM plugin_webseer_servers_log WHERE url_id = ? ORDER BY id', [$slow]), 'lastcheck'));
 
 		expect(webseer_e2e_cell($failed, [$fast]))->toBe(2)
 			->and(count($times) === 1 || $times[1] - $times[0] >= 15)->toBeTrue()
@@ -943,7 +997,7 @@ describe('poller_webseer.php', function () {
 
 		expect($run['status'])->toBe(0)
 			->and($run['output'])->toContain('The previous run has not ended')->not->toContain('Running Service Checks')
-			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe(0);
+			->and(webseer_e2e_checked($id))->toBe(0);
 	});
 
 	it('starts the check made longest ago first, and logs those it has no time for', function () {
