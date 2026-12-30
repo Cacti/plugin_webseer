@@ -420,6 +420,7 @@ function plugin_webseer_check_dns($host) {
 		$results                               = [];
 		$results['result']                     = 0;
 		$results['options']['http_code']       = 0;
+		$results['options']['compression']     = WEBSEER_COMPRESSION_NONE;
 		$results['error']                      = '';
 		$results['options']['total_time']      = 0;
 		$results['options']['namelookup_time'] = 0;

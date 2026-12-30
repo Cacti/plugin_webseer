@@ -33,6 +33,7 @@
             <file>includes/functions.php</file>
             <file>includes/constants.php</file>
             <file>classes/cURL.php</file>
+            <file>classes/mxlookup.php</file>
         </include>
     </source>
 </phpunit>

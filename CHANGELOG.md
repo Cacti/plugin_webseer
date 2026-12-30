@@ -4,6 +4,7 @@
 
 * issue#135: Report a service check without a search string as up when the web service answers, and always look for its failed string
 * issue#135: Connect to the IP Address of a service check, IPv4 or IPv6, when it has one and no proxy
+* issue#135: Read every address of a DNS answer, also for an alias, and keep the history of DNS checks
 
 --- 4.0.1 ---
 

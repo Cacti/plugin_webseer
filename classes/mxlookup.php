@@ -29,14 +29,8 @@ class mxlookup {
 	var $QNAME      = '';
 	/** @var string */
 	var $dns_packet = '';
-	/** @var string|int */
-	var $ANCOUNT    = 0;
-	/** @var int */
-	var $cIx        = 0;
 	/** @var array<int,string> */
 	var $arrMX      = [];
-	/** @var string */
-	var $dns_repl_domain;
 	/** @var string */
 	var $dns_reply = '';
 
@@ -76,32 +70,7 @@ class mxlookup {
 
 		fclose($dns_socket);
 
-		$this->cIx       = 6;
-		$this->ANCOUNT   = $this->gord(2);
-		$this->cIx      += 4;
-
-		$this->parse_data($this->dns_repl_domain);
-
-		$this->cIx      += 7;
-
-		for ($ic = 1; $ic <= $this->ANCOUNT; $ic++) {
-			$QTYPE = ord($this->gdi($this->cIx));
-
-			if ($QTYPE !== 1) {
-				print('[Record not returned]');
-				die();
-			}
-
-			$this->cIx += 8;
-
-			$ip            = ord($this->gdi($this->cIx)) . '.' . ord($this->gdi($this->cIx)) . '.' . ord($this->gdi($this->cIx)) . '.' . ord($this->gdi($this->cIx));
-			$this->arrMX[] = $ip;
-
-			// $mxPref = ord($this->gdi($this->cIx));
-			// $this->parse_data($curmx);
-			// $this->arrMX[] = array('MX_Pref' => $mxPref, 'MX' => $curmx);
-			// $this->cIx += 3;
-		}
+		$this->parse_reply();
 	}
 
 	/**
@@ -114,64 +83,66 @@ class mxlookup {
 	}
 
 	/**
-	 * Parses a DNS-encoded domain name (including compressed/pointer-
-	 * referenced labels) from the current position in the reply buffer,
-	 * recursing when a compression pointer is encountered. Called from
-	 * the constructor to decode the query name; the call to also decode
-	 * each answer record's name is currently commented out.
-	 *
-	 * @param string $retval Reference, set to the decoded dot-separated
-	 *                       domain name.
+	 * Reads the addresses from the A records of the reply (RFC 1035, section
+	 * 4) into $this->arrMX. Records of another type, such as the CNAME of an
+	 * alias, are skipped, and reading stops where the reply is cut off. Called
+	 * from the constructor.
 	 *
 	 * @return void
 	 */
-	function parse_data(&$retval) {
-		$arName = [];
-		$byte   = ord($this->gdi($this->cIx));
+	function parse_reply() {
+		if (strlen($this->dns_reply) < 12) {
+			return;
+		}
 
-		while ($byte !== 0) {
-			if ($byte == 192) { // compressed
-				$tmpIx     = $this->cIx;
-				$this->cIx = ord($this->gdi($cIx));
-				$tmpName   = $retval;
-				$this->parse_data($tmpName);
-				$retval    = $retval . '.' . $tmpName;
-				$this->cIx = $tmpIx + 1;
+		$count = unpack('nquestions/nanswers', $this->dns_reply, 4);
+		$pos   = 12;
 
+		for ($i = 0; $i < $count['questions']; $i++) {
+			$pos = $this->skip_name($pos) + 4;
+		}
+
+		for ($i = 0; $i < $count['answers']; $i++) {
+			$pos = $this->skip_name($pos);
+
+			if ($pos + 10 > strlen($this->dns_reply)) {
 				return;
 			}
 
-			$retval = '';
-			$bCount = $byte;
+			$record = unpack('ntype/nclass/Nttl/nlength', $this->dns_reply, $pos);
+			$data   = substr($this->dns_reply, $pos + 10, $record['length']);
+			$pos   += 10 + $record['length'];
 
-			for ($b = 0; $b < $bCount; $b++) {
-				$retval .= $this->gdi($this->cIx);
+			if ($record['type'] == 1 && strlen($data) == 4) {
+				$this->arrMX[] = implode('.', unpack('C4', $data));
 			}
-
-			$arName[] = $retval;
-			$byte     = ord($this->gdi($this->cIx));
 		}
-
-		$retval = join('.',$arName);
 	}
 
 	/**
-	 * Reads a single byte (or run of bytes) from the DNS reply buffer at
-	 * the current cursor position, advancing the cursor by one. Called
-	 * throughout this class while parsing the raw DNS reply.
+	 * Finds the end of an encoded domain name in the reply: a list of labels
+	 * that ends with an empty label or with a pointer to an earlier name.
 	 *
-	 * @param int $cIx   Unused; the buffer position actually read from is
-	 *                   $this->cIx (this parameter is accepted for
-	 *                   historical/reference-signature reasons but is not
-	 *                   itself consulted).
-	 * @param int $bytes The number of bytes to read; defaults to 1.
+	 * @param int $pos The position of the name.
 	 *
-	 * @return string The raw byte(s) read from the buffer.
+	 * @return int The position after the name.
 	 */
-	function gdi(&$cIx,$bytes = 1) {
-		$this->cIx++;
+	function skip_name($pos) {
+		while ($pos < strlen($this->dns_reply)) {
+			$length = ord($this->dns_reply[$pos]);
 
-		return (substr($this->dns_reply, $this->cIx - 1, $bytes));
+			if ($length >= 192) {
+				return $pos + 2;
+			}
+
+			$pos += 1 + $length;
+
+			if ($length == 0) {
+				break;
+			}
+		}
+
+		return $pos;
 	}
 
 	/**
@@ -194,27 +165,6 @@ class mxlookup {
 		}
 
 		$this->QNAME .= chr(strlen($domain)) . $domain . chr(0);
-	}
-
-	/**
-	 * Reads a run of bytes from the DNS reply buffer at the current cursor
-	 * position and returns their combined ordinal (numeric byte) values,
-	 * advancing the cursor by the number of bytes read. Called from the
-	 * constructor to read the ANCOUNT field of the DNS reply header.
-	 *
-	 * @param int $ln The number of bytes to read; defaults to 1.
-	 *
-	 * @return string The concatenated ordinal values of the bytes read.
-	 */
-	function gord($ln = 1) {
-		$reply = '';
-
-		for ($i = 0; $i < $ln; $i++) {
-			$reply .= ord(substr($this->dns_reply, $this->cIx, 1));
-			$this->cIx++;
-		}
-
-		return $reply;
 	}
 
 	/**
