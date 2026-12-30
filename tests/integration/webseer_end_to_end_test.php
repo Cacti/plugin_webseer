@@ -854,9 +854,9 @@ describe('poller_webseer.php', function () {
 	]);
 
 	it('does not keep the other checks waiting for a slow one', function () {
-		// Three tries of four seconds are longer than a run of eight
+		// Three tries of five seconds are longer than a run of eight, and still go on when the next one has started its last check
 		$service = stream_socket_server('tcp://127.0.0.1:0');
-		$slow    = webseer_e2e_add_url(['url' => 'http://' . stream_socket_get_name($service, false) . '/', 'timeout_trigger' => 4]);
+		$slow    = webseer_e2e_add_url(['url' => 'http://' . stream_socket_get_name($service, false) . '/', 'timeout_trigger' => 5]);
 		$fast    = webseer_e2e_add_url([]);
 		$failed  = 'SELECT COUNT(*) FROM plugin_webseer_servers_log WHERE url_id = ?';
 
@@ -886,7 +886,7 @@ describe('poller_webseer.php', function () {
 		$times = array_column(webseer_e2e_rows('SELECT UNIX_TIMESTAMP(lastcheck) AS at FROM plugin_webseer_servers_log WHERE url_id = ? ORDER BY id', [$slow]), 'at');
 
 		expect(webseer_e2e_cell($failed, [$fast]))->toBe(2)
-			->and(count($times) === 1 || $times[1] - $times[0] >= 12)->toBeTrue()
+			->and(count($times) === 1 || $times[1] - $times[0] >= 15)->toBeTrue()
 			->and(webseer_e2e_log_since_mark())->not->toContain('no time left');
 	});
 
