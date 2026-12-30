@@ -831,28 +831,30 @@ describe('poller_webseer.php', function () {
 	 * only the first ones of a run be made, as a run has time for no more when
 	 * the services do not answer, so the test does not wait for each Time Out.
 	 *
-	 * @return string The program. The checks started in a run are counted in the file of that name with .run.
+	 * The first ones are those the poller started first. Their processes can
+	 * overtake each other, so the id of the row the poller registered tells.
+	 *
+	 * @return string The program. The file of that name with .last has the id before the run. It adds a dot
+	 *                to .made for a check it makes, and one to .ended when that has sent its mail.
 	 */
 	function webseer_e2e_limited_php(int $limit, string $mail): string {
 		$config  = webseer_e2e_config();
 		$program = (string) tempnam(sys_get_temp_dir(), 'webseer-php');
 
 		file_put_contents($program, '#!' . PHP_BINARY . "\n<?php " . '
-			$count = fopen(__FILE__ . ".run", "c+");
-			flock($count, LOCK_EX);
-			$number = (int) stream_get_contents($count) + 1;
-			rewind($count);
-			fwrite($count, (string) $number);
-			fclose($count);
+			preg_match("/--id=(\d+)/", implode(" ", $argv), $id);
+			$pdo = new PDO(' . implode(', ', array_map(fn ($key) => var_export($config[$key], true), ['dsn', 'user', 'pass'])) . ');
+			$row = (int) $pdo->query("SELECT MIN(id) FROM plugin_webseer_processes WHERE url_id = " . (int) $id[1])->fetchColumn();
 
-			if ($number > ' . $limit . ') {
-				preg_match("/--id=(\d+)/", implode(" ", $argv), $id);
-				$pdo = new PDO(' . implode(', ', array_map(fn ($key) => var_export($config[$key], true), ['dsn', 'user', 'pass'])) . ');
+			if ($row - (int) file_get_contents(__FILE__ . ".last") > ' . $limit . ') {
 				$pdo->exec("DELETE FROM plugin_webseer_processes WHERE url_id = " . (int) $id[1]);
 				exit;
 			}
 
-			passthru(implode(" ", array_map("escapeshellarg", array_merge([PHP_BINARY, "-d", "sendmail_path=' . $mail . '"], array_slice($argv, 1)))));');
+			$pdo = null;
+			file_put_contents(__FILE__ . ".made", ".", FILE_APPEND | LOCK_EX);
+			passthru(implode(" ", array_map("escapeshellarg", array_merge([PHP_BINARY, "-d", "sendmail_path=' . $mail . '"], array_slice($argv, 1)))));
+			file_put_contents(__FILE__ . ".ended", ".", FILE_APPEND | LOCK_EX);');
 		chmod($program, 0700);
 
 		return $program;
@@ -891,15 +893,37 @@ describe('poller_webseer.php', function () {
 		$run = function () use ($php, $interval): int {
 			$start = microtime(true);
 
-			file_put_contents($php . '.run', '0');
+			// The number of the last row before this run
+			webseer_e2e_exec('INSERT INTO plugin_webseer_processes (url_id, poller_id, pid) VALUES (0, 0, 0)');
+			file_put_contents($php . '.last', webseer_e2e_cell('SELECT MAX(id) FROM plugin_webseer_processes'));
+			webseer_e2e_exec('DELETE FROM plugin_webseer_processes WHERE poller_id = 0');
+
 			webseer_e2e_script('poller_webseer.php');
+
+			// A check gives its place back before it sends its mail
+			for ($i = 0; $i < 300 && filesize($php . '.ended') < filesize($php . '.made'); $i++) {
+				usleep(100000);
+				clearstatcache();
+			}
+
+			expect(filesize($php . '.ended'))->toBe(filesize($php . '.made'));
+
 			webseer_e2e_pass_time($interval - (int) round(microtime(true) - $start));
 
 			return (int) webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_urls WHERE triggered = 1');
 		};
 
+		$mailed = function (string $state) use ($mail): array {
+			preg_match_all("/^Subject: Site $state: (e2e-\d+)\s*$/m", (string) file_get_contents($mail . '.txt'), $names);
+			natsort($names[1]);
+
+			return array_values($names[1]);
+		};
+
+		array_map('touch', [$php . '.made', $php . '.ended']);
+
 		$found = array_map($run, $reported);
-		$down  = substr_count((string) file_get_contents($mail . '.txt'), 'Subject: Site Down');
+		$down  = $mailed('Down');
 
 		// All services work again
 		webseer_e2e_exec('UPDATE plugin_webseer_urls SET url = ?', [webseer_e2e_config()['base'] . '/plugins/webseer/INFO']);
@@ -907,14 +931,15 @@ describe('poller_webseer.php', function () {
 
 		for ($i = 0; $i < 10 && $run() > 0; $i++);
 
-		$mails = (string) file_get_contents($mail . '.txt');
+		$mails = [$mailed('Down'), $mailed('Recovered')];
+		$names = array_map(fn ($i) => "e2e-$i", range(1, $checks));
 
 		array_map('unlink', array_merge(glob($mail . '*') ?: [], glob($php . '*') ?: []));
 
 		expect($found)->toBe($reported)
-			->and($down)->toBe($checks)
-			->and(substr_count($mails, 'Subject: Site Down'))->toBe($checks)
-			->and(substr_count($mails, 'Subject: Site Recovered'))->toBe($checks);
+			// One mail for each service
+			->and($down)->toBe($names)
+			->and($mails)->toBe([$names, $names]);
 	})->with([
 		// Three minutes are the sixth run in a row with 30 seconds, and the third one with 60
 		'40 checks, 30 seconds' => [40, 30, 24, [0, 0, 0, 0, 0, 24, 40], null],
