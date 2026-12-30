@@ -95,7 +95,7 @@ function webseer_test_start_server(string $address): ?array {
  * @param array<string, mixed> $check  Fields of the service check.
  * @param array<string, mixed> $answer The status, body and Location to answer with.
  *
- * @return array{result: int, error: string, data: string}
+ * @return array{result: int, error: string, data: string, cut: bool, received: float}
  */
 function webseer_test_check(array $check, array $answer = []): array {
 	$server = $GLOBALS['__webseer_check_server'];
@@ -114,7 +114,7 @@ function webseer_test_check(array $check, array $answer = []): array {
 	$cc      = new cURL(false, '', WEBSEER_COMPRESSION_NONE, '', $check);
 	$results = $cc->get();
 
-	return ['result' => $results['result'], 'error' => $results['error'], 'data' => $cc->data];
+	return ['result' => $results['result'], 'error' => $results['error'], 'data' => $cc->data, 'cut' => !empty($results['cut']), 'received' => $results['options']['size_download']];
 }
 
 beforeAll(function () {
@@ -152,11 +152,39 @@ describe('a check of a web service', function () {
 	]);
 
 	it('reads only the first part of a long answer', function () {
-		$got = webseer_test_check(['search' => 'All is well'], ['body' => 'All is well', 'more' => WEBSEER_ANSWER_READ]);
+		$got = webseer_test_check(['search' => 'All is well'], ['body' => 'All is well', 'more' => 5 * WEBSEER_ANSWER_READ]);
 
 		expect($got['result'])->toBe(1)
 			->and($got['error'])->toBe('')
-			->and(strlen($got['data']))->toBe(WEBSEER_ANSWER_READ);
+			->and(strlen($got['data']))->toBe(WEBSEER_ANSWER_READ)
+			// The rest was not received either
+			->and($got['received'])->toBeLessThan(2 * WEBSEER_ANSWER_READ);
+	});
+
+	it('does not tell when the text can be in the part that was not read', function (array $check, array $answer, int $result, string $error, bool $cut) {
+		$got = webseer_test_check($check, $answer + ['more' => WEBSEER_ANSWER_READ]);
+
+		expect($got['result'])->toBe($result)
+			->and(substr($got['error'], 0, strlen($error) ?: null))->toBe($error)
+			->and($got['cut'])->toBe($cut);
+	})->with([
+		'search string at the end'    => [['search' => 'All is well'], ['end' => 'All is well'], 0, 'The answer is longer than 8 MB', true],
+		'failed string at the end'    => [['search_failed' => 'Down'], ['end' => 'Down'], 0, 'The answer is longer than 8 MB', true],
+		'maintenance string at the end' => [['search' => 'All is well', 'search_maint' => 'Work'], ['end' => 'Work'], 0, 'The answer is longer than 8 MB', true],
+		'failed string at the start'  => [['search_failed' => 'Down'], ['body' => 'Down'], 0, 'Failure Search string found', false],
+		'maintenance string at the start' => [['search' => 'All is well', 'search_maint' => 'Work'], ['body' => 'Work'], 1, '', false],
+		'nothing to look for'         => [[], [], 1, '', false],
+		'an error page'               => [['search' => 'All is well'], ['status' => 500], 0, 'HTTP ERROR: The requested URL returned error: 500', false],
+	]);
+
+	it('reads an answer of just that length to its end', function () {
+		// The headers count too
+		$head = strlen(webseer_test_check([])['data']);
+		$got  = webseer_test_check(['search' => 'gone'], ['more' => WEBSEER_ANSWER_READ - $head]);
+
+		expect(strlen($got['data']))->toBe(WEBSEER_ANSWER_READ)
+			->and($got['error'])->toBe('Search string not found')
+			->and($got['cut'])->toBeFalse();
 	});
 
 	it('ignores a web service that does not answer when only the failed string counts', function () {

@@ -49,6 +49,9 @@ const WEBSEER_E2E_PASS = 'e2e-pass-1';
  */
 const WEBSEER_E2E_REALM_CONSOLE = 8;
 
+// What WebSeer reads of an answer
+const WEBSEER_E2E_ANSWER_READ = 8388608;
+
 const WEBSEER_E2E_TABLES = [
 	'plugin_webseer_servers',
 	'plugin_webseer_servers_log',
@@ -631,6 +634,37 @@ describe('webseer_process.php', function () {
 
 		expect(webseer_e2e_cell('SELECT triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe($triggered);
 	})->with(['reached' => [-1, 1], 'not reached' => [60, 0]]);
+
+	it('leaves a service as it was when the answer is too long to tell', function (int $before) {
+		$router = tempnam(sys_get_temp_dir(), 'webseer-long');
+		$probe  = stream_socket_server('tcp://127.0.0.1:0');
+		$name   = (string) stream_socket_get_name($probe, false);
+
+		fclose($probe);
+		file_put_contents($router, '<?php print str_repeat(".", ' . (WEBSEER_E2E_ANSWER_READ + 10) . ') . "All is well";');
+
+		$server = proc_open([PHP_BINARY, '-S', $name, $router], [1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']], $pipes);
+
+		do {
+			$line = fgets($pipes[2]);
+		} while ($line !== false && strpos($line, ') started') === false);
+
+		$id  = webseer_e2e_add_url(['url' => "http://$name/", 'search' => 'All is well', 'result' => $before, 'downtrigger' => 1, 'lastcheck' => date('Y-m-d H:i:s', time() - 60)]);
+		$run = webseer_e2e_script('webseer_process.php', ['--id=' . $id, '--alert-from=1']);
+
+		proc_terminate($server);
+		proc_close($server);
+		unlink($router);
+
+		$row = webseer_e2e_rows('SELECT result, triggered, error, UNIX_TIMESTAMP(lastcheck) AS checked FROM plugin_webseer_urls WHERE id = ?', [$id])[0];
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and([$row['result'], $row['triggered']])->toBe([$before, 0])
+			->and($row['error'])->toContain('longer than 8 MB')
+			->and(time() - $row['checked'])->toBeLessThan(30)
+			->and(webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_servers_log'))->toBe(0)
+			->and(webseer_e2e_log_since_mark())->toContain('stays ' . ($before === 1 ? 'up' : 'down'));
+	})->with([1, 0]);
 
 	it('has the time for each of its tries', function () {
 		$id    = webseer_e2e_add_url(['timeout_trigger' => 10]);

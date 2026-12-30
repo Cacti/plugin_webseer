@@ -73,6 +73,11 @@ and those are first in the next run. The Trigger of a service then counts the
 runs it was down for, whether or not it was checked in each of them, and a
 service whose Trigger is reached is checked before the others.
 
+WebSeer reads the first 8 MB of an answer, headers included. When a search
+string is not in that part, the check cannot tell whether the service works: it
+stays up or down as it was, sends no alert, and shows an error that says so.
+Check a smaller page in that case.
+
 ## Remote collection
 
 Additional servers can be registered on the Servers page. A registered server

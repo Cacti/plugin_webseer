@@ -52,6 +52,7 @@ it('reads the addresses of a DNS answer', function (array $records, array $addre
 	'several addresses'          => [[webseer_test_dns_record(1, "\xc0\x00\x02\x01"), webseer_test_dns_record(1, "\xc0\x00\x02\x02"), webseer_test_dns_record(1, "\xc0\x00\x02\x03")], ['192.0.2.1', '192.0.2.2', '192.0.2.3']],
 	'an alias and its address'   => [[webseer_test_dns_record(5, "\x03web\xc0\x10"), webseer_test_dns_record(1, "\xc0\x00\x02\x01", "\x03web\xc0\x10")], ['192.0.2.1']],
 	'an alias without address'   => [[webseer_test_dns_record(5, "\x03web\xc0\x10")], []],
+	'four bytes of another type'  => [[webseer_test_dns_record(16, "\x03abc"), webseer_test_dns_record(1, "\xc0\x00\x02\x01")], ['192.0.2.1']],
 	'a name that is not a pointer' => [[webseer_test_dns_record(1, "\xc0\x00\x02\x01", "\x03www\x07example\x03org\x00")], ['192.0.2.1']],
 ]);
 
@@ -85,4 +86,19 @@ it('gives a DNS check every value its history row needs', function () {
 		->and($results['data'])->toBe('')
 		->and($results['options'])->toHaveKeys(['compression', 'http_code', 'total_time', 'namelookup_time', 'connect_time', 'redirect_time', 'redirect_count', 'size_download', 'speed_download'])
 		->and($results['options'])->not->toContain(null);
+});
+
+it('waits for a name server no longer than the Time Out', function () {
+	// This one takes the question and never answers
+	$server = stream_socket_server('udp://127.0.0.1:0', $code, $message, STREAM_SERVER_BIND);
+	$port   = (int) substr((string) stream_socket_get_name($server, false), 10);
+	$wait   = ini_set('default_socket_timeout', '4');
+	$start  = microtime(true);
+
+	$lookup = new mxlookup('www.example.org', '127.0.0.1', 1, $port);
+
+	ini_set('default_socket_timeout', (string) $wait);
+
+	expect($lookup->arrMX)->toBe([])
+		->and(microtime(true) - $start)->toBeGreaterThan(0.9)->toBeLessThan(3);
 });

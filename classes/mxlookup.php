@@ -46,14 +46,15 @@ class mxlookup {
 	 *                        to '4.2.2.1'.
 	 * @param int    $timeout The seconds to wait for the answer; defaults
 	 *                        to 4.
+	 * @param int    $port    The port of the DNS server; defaults to 53.
 	 *
 	 * @return void
 	 */
-	function __construct($domain, $dns = '4.2.2.1', $timeout = 4) {
+	function __construct($domain, $dns = '4.2.2.1', $timeout = 4, $port = 53) {
 		$this->QNAME($domain);
 		$this->pack_dns_packet();
 
-		$dns_socket = fsockopen("udp://$dns", 53, $errno, $error, max(1, $timeout));
+		$dns_socket = fsockopen("udp://$dns", $port, $errno, $error, max(1, $timeout));
 
 		if ($dns_socket === false) {
 			return;

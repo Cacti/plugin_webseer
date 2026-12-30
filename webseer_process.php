@@ -187,7 +187,7 @@ if ($url['url'] != '') {
 
 		$results = is_array($results) ? $results : [];
 
-		if ($results['result']) {
+		if ($results['result'] || !empty($results['cut'])) {
 			break;
 		}
 
@@ -226,7 +226,14 @@ if ($url['url'] != '') {
 	$alert_from = min($alert_from ?? PHP_INT_MAX, $begin + max(1, $url['downtrigger']) * 60);
 	$alert_due  = $results['result'] == 0 && $url['triggered'] == 0 && time() >= $alert_from;
 
-	if (strtotime($url['lastcheck']) > 0 && (($url['result'] != '' && $url['result'] != $results['result']) || $url['failures'] > 0 || $url['triggered'] == 1 || $alert_due)) {
+	if (!empty($results['cut'])) {
+		// The part that was read does not tell, so the service stays as it was
+		$results['result'] = $url['result'];
+
+		if ($url['error'] != $results['error']) {
+			cacti_log('WARNING: WebSeer Service Check[' . $url['id'] . '] stays ' . ($url['result'] == 1 ? 'up' : 'down') . ': ' . $results['error'], false, 'WEBSEER');
+		}
+	} elseif (strtotime($url['lastcheck']) > 0 && (($url['result'] != '' && $url['result'] != $results['result']) || $url['failures'] > 0 || $url['triggered'] == 1 || $alert_due)) {
 		plugin_webseer_debug('Checking for trigger', $url);
 
 		if ($results['result'] == 0) {
@@ -271,7 +278,7 @@ if ($url['url'] != '') {
 		$sendemail = false;
 	}
 
-	if ($results['result'] == 0) {
+	if ($results['result'] == 0 && empty($results['cut'])) {
 		$save                    = [];
 		$save['url_id']          = $url['id'];
 		$save['server']          = plugin_webseer_whoami();

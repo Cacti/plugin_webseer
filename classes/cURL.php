@@ -347,13 +347,13 @@ class cURL {
 
 		// The rest of a longer answer is not read
 		$data = '';
-		$full = false;
+		$cut  = false;
 
-		curl_setopt($process, CURLOPT_WRITEFUNCTION, function ($process, $part) use (&$data, &$full) {
+		curl_setopt($process, CURLOPT_WRITEFUNCTION, function ($process, $part) use (&$data, &$cut) {
+			$cut   = strlen($data) + strlen($part) > WEBSEER_ANSWER_READ;
 			$data .= substr($part, 0, WEBSEER_ANSWER_READ - strlen($data));
-			$full  = strlen($data) >= WEBSEER_ANSWER_READ;
 
-			return $full ? 0 : strlen($part);
+			return $cut ? 0 : strlen($part);
 		});
 
 		curl_exec($process);
@@ -364,7 +364,7 @@ class cURL {
 		$this->results['options']['compression'] = $this->compression;
 
 		// Ending the answer there is not an error
-		$errnum = $full ? 0 : curl_errno($process);
+		$errnum = $cut ? 0 : curl_errno($process);
 
 		$this->debug('cURL errno: ' . $errnum);
 
@@ -387,6 +387,8 @@ class cURL {
 
 			if (strpos($data, $host['search_failed']) !== false) {
 				$this->results['error'] = 'Failure Search string found!';
+			} elseif ($cut) {
+				$this->answer_cut();
 			} else {
 				$this->results['error']  = '';
 				$this->results['result'] = 1;
@@ -412,7 +414,9 @@ class cURL {
 				$found = (strpos($data, $host['search_maint']) !== false);
 			}
 
-			if (!$found) {
+			if (!$found && $cut && !$refused) {
+				$this->answer_cut();
+			} elseif (!$found) {
 				$this->debug('Processing search not found');
 
 				$this->results['error'] = $refused ? 'HTTP ERROR: The requested URL returned error: ' . $http_code : 'Search string not found';
@@ -436,5 +440,16 @@ class cURL {
 		}
 
 		return $this->results;
+	}
+
+	/**
+	 * Notes that the text to look for can be in the part of the answer that
+	 * was not read, so the check tells neither up nor down. Called from get().
+	 *
+	 * @return void
+	 */
+	function answer_cut() {
+		$this->results['cut']   = true;
+		$this->results['error'] = 'The answer is longer than ' . (WEBSEER_ANSWER_READ / 1048576) . ' MB, and the text to look for is not in the part that was read';
 	}
 }

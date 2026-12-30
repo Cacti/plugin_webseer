@@ -25,4 +25,4 @@ if (isset($_GET['to'])) {
 	header('Location: ' . $_GET['to']);
 }
 
-print 'Host: ' . $_SERVER['HTTP_HOST'] . "\n" . ($_GET['body'] ?? '') . str_repeat('.', (int) ($_GET['more'] ?? 0));
+print 'Host: ' . $_SERVER['HTTP_HOST'] . "\n" . ($_GET['body'] ?? '') . str_repeat('.', (int) ($_GET['more'] ?? 0)) . ($_GET['end'] ?? '');
