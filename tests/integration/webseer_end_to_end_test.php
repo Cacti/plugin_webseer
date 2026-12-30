@@ -598,6 +598,27 @@ describe('poller_webseer.php', function () {
 		expect((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$on]))->toBeGreaterThan(0)
 			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$off]))->toBe(0);
 	});
+
+	it('waits for a free place instead of leaving a check out', function () {
+		$id = webseer_e2e_add_url([]);
+
+		// Twelve checks may run at once; these ended without a word and count for 15 seconds
+		for ($i = 1; $i <= 12; $i++) {
+			webseer_e2e_exec('INSERT INTO plugin_webseer_processes (url_id, poller_id, pid, time) VALUES (?, 1, ?, NOW() - INTERVAL 12 SECOND)', [$id + $i, $i]);
+		}
+
+		webseer_e2e_setting('path_php_binary', PHP_BINARY);
+
+		$run      = webseer_e2e_script('poller_webseer.php');
+		$deadline = time() + 30;
+
+		while (time() < $deadline && ((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]) <= 0 || (int) webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_processes') > 0)) {
+			usleep(250000);
+		}
+
+		expect($run['status'])->toBe(0, $run['output'])
+			->and((int) webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBeGreaterThan(0);
+	});
 });
 
 // ------------------------------------------------------------------

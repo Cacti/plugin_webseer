@@ -6,6 +6,7 @@
 * issue#135: Connect to the IP Address of a service check, IPv4 or IPv6, when it has one and no proxy
 * issue#135: Read every address of a DNS answer, also for an alias, and keep the history of DNS checks
 * issue#135: Use the HTTPS port of the proxy for a service check of an https URL
+* issue#135: Start every service check in a run, also when twelve are running already, and log the ones there was no time for
 
 --- 4.0.1 ---
 

@@ -107,58 +107,48 @@ if ($poller_id == 1) {
 		[time() - 15]);
 }
 
+// The check made longest ago goes first, so one that had no turn in this run is early in the next
 $urls = db_fetch_assoc_prepared('SELECT *
 	FROM plugin_webseer_urls
 	WHERE enabled = "on"
-	AND poller_id = ?',
+	AND poller_id = ?
+	ORDER BY lastcheck, id',
 	[$poller_id]);
 
-$max = 12;
+$max     = 12;
+$started = 0;
+
+// This script has 55 seconds, and a running check counts for up to 15
+$last_start = $start + 40;
 
 if (cacti_sizeof($urls)) {
 	foreach ($urls as $url) {
-		$total = db_fetch_cell_prepared('SELECT COUNT(id)
-			FROM plugin_webseer_processes
-			WHERE poller_id = ?',
-			[$poller_id]);
-
-		if ($max - $total > 0) {
-			$url['debug_type'] = 'Url';
-
-			plugin_webseer_debug('Launching Service Check ' . $url['url'], $url);
-
-			$command_string = read_config_option('path_php_binary');
-			$extra_args     = '-q ' . cacti_escapeshellarg($config['base_path'] . '/plugins/webseer/webseer_process.php') . ' --id=' . $url['id'] . ($debug ? ' --debug' : '');
-			exec_background($command_string, $extra_args);
-
-			usleep(10000);
-		} else {
-			usleep(10000);
-
-			db_execute_prepared('DELETE FROM plugin_webseer_processes
-				WHERE time < FROM_UNIXTIME(?)
-				AND poller_id = ?',
-				[time() - 15, $poller_id]);
+		while (plugin_webseer_running_checks($poller_id) >= $max && microtime(true) < $last_start) {
+			usleep(100000);
 		}
+
+		if (microtime(true) >= $last_start) {
+			cacti_log('WARNING: WebSeer had no time left to start ' . (cacti_sizeof($urls) - $started) . ' of ' . cacti_sizeof($urls) . ' Service Checks.  They are first in the next run.', false, 'WEBSEER');
+
+			break;
+		}
+
+		$url['debug_type'] = 'Url';
+
+		plugin_webseer_debug('Launching Service Check ' . $url['url'], $url);
+
+		$command_string = read_config_option('path_php_binary');
+		$extra_args     = '-q ' . cacti_escapeshellarg($config['base_path'] . '/plugins/webseer/webseer_process.php') . ' --id=' . $url['id'] . ($debug ? ' --debug' : '');
+		exec_background($command_string, $extra_args);
+
+		$started++;
+
+		usleep(10000);
 	}
 }
 
-while (true) {
-	db_execute_prepared('DELETE FROM plugin_webseer_processes
-		WHERE time < FROM_UNIXTIME(?)
-		AND poller_id = ?',
-		[time() - 15, $poller_id]);
-
-	$running = db_fetch_cell_prepared('SELECT COUNT(*)
-		FROM plugin_webseer_processes
-		WHERE poller_id = ?',
-		[$poller_id]);
-
-	if ($running == 0) {
-		break;
-	} else {
-		sleep(1);
-	}
+while (plugin_webseer_running_checks($poller_id) > 0) {
+	sleep(1);
 }
 
 $servers = plugin_webseer_update_servers();
@@ -166,7 +156,7 @@ $servers = plugin_webseer_update_servers();
 $end   = microtime(true);
 $ttime = round($end - $start, 2);
 
-$stats = 'Time:' . $ttime . ' Checks:' . sizeof($urls) . ' Servers:' . $servers;
+$stats = 'Time:' . $ttime . ' Checks:' . $started . ' Servers:' . $servers;
 
 cacti_log("WEBSEER STATS: $stats", false, 'SYSTEM');
 
@@ -175,6 +165,28 @@ if ($poller_id == 1) {
 }
 
 set_config_option('stats_webseer_' . $poller_id, $stats);
+
+/**
+ * Counts the service checks of a poller that are running. A check that
+ * registered more than 15 seconds ago is taken for ended and removed from
+ * plugin_webseer_processes first. Called from this script's main flow
+ * before each check is started and until all have ended.
+ *
+ * @param int $poller_id The poller the checks run on.
+ *
+ * @return int The number of running checks.
+ */
+function plugin_webseer_running_checks($poller_id) {
+	db_execute_prepared('DELETE FROM plugin_webseer_processes
+		WHERE time < FROM_UNIXTIME(?)
+		AND poller_id = ?',
+		[time() - 15, $poller_id]);
+
+	return (int) db_fetch_cell_prepared('SELECT COUNT(*)
+		FROM plugin_webseer_processes
+		WHERE poller_id = ?',
+		[$poller_id]);
+}
 
 /**
  * Registers this Cacti poller (master or remote) as a webseer server in
