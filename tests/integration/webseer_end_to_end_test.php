@@ -269,6 +269,10 @@ function webseer_e2e_setting(string $name, string $value): void {
 	webseer_e2e_exec('REPLACE INTO settings (name, value) VALUES (?, ?)', [$name, $value]);
 }
 
+function webseer_e2e_add_self(): void {
+	webseer_e2e_exec("INSERT INTO plugin_webseer_servers (enabled, isme, master, name, url, ip, location) VALUES (1, 1, 1, 'e2e-self', '', ?, '')", [gethostbyname(gethostname())]);
+}
+
 /**
  * Adds a service check row; columns not given keep a plain default.
  *
@@ -488,7 +492,7 @@ describe('webseer_process.php notifications', function () {
 	beforeEach(function () {
 		// Only the master server sends notifications, and the script finds
 		// itself by the address of its host name
-		webseer_e2e_exec("INSERT INTO plugin_webseer_servers (enabled, isme, master, name, url, ip, location) VALUES (1, 1, 1, 'e2e-self', '', ?, '')", [gethostbyname(gethostname())]);
+		webseer_e2e_add_self();
 
 		webseer_e2e_exec("INSERT INTO plugin_webseer_contacts (id, user_id, type, data) VALUES (11, 9001, 'email', 'e2e-a@example.org'), (12, 9002, 'email', 'e2e-b@example.org'), (13, 9003, 'email', 'e2e-c@example.org')");
 
@@ -666,6 +670,19 @@ describe('webseer_process.php', function () {
 			->and(webseer_e2e_log_since_mark())->toContain('stays ' . ($before === 1 ? 'up' : 'down'));
 	})->with([1, 0]);
 
+	it('is made at the time of its first try', function () {
+		$service = stream_socket_server('tcp://127.0.0.1:0');
+		$id      = webseer_e2e_add_url(['url' => 'http://' . stream_socket_get_name($service, false) . '/', 'timeout_trigger' => 1]);
+		$start   = time();
+
+		webseer_e2e_script('webseer_process.php', ['--id=' . $id]);
+
+		// Three tries of a second each
+		expect(time() - $start)->toBeGreaterThanOrEqual(3)
+			->and(webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_servers_log WHERE url_id = ?', [$id]) - $start)->toBeLessThan(2)
+			->and(webseer_e2e_cell('SELECT UNIX_TIMESTAMP(lastcheck) FROM plugin_webseer_urls WHERE id = ?', [$id]) - $start)->toBeLessThan(2);
+	});
+
 	it('has the time for each of its tries', function () {
 		$id    = webseer_e2e_add_url(['timeout_trigger' => 10]);
 		$limit = (string) tempnam(sys_get_temp_dir(), 'webseer-limit');
@@ -807,7 +824,7 @@ describe('poller_webseer.php', function () {
 		$mail = webseer_e2e_mail_program('');
 		$php  = webseer_e2e_limited_php($turns, $mail);
 
-		webseer_e2e_exec("INSERT INTO plugin_webseer_servers (enabled, isme, master, name, url, ip, location) VALUES (1, 1, 1, 'e2e-self', '', ?, '')", [gethostbyname(gethostname())]);
+		webseer_e2e_add_self();
 		webseer_e2e_setting('path_php_binary', $php);
 		webseer_e2e_setting('poller_interval', (string) $interval);
 		webseer_e2e_setting('webseer_runs_1', '');
@@ -852,6 +869,29 @@ describe('poller_webseer.php', function () {
 		'80 checks, 60 seconds' => [80, 60, 48, [0, 0, 48, 80]],
 		'all in every run'      => [12, 30, 24, [0, 0, 0, 0, 0, 12]],
 	]);
+
+	it('counts a service as down only since it was last up', function (?int $up, int $triggered) {
+		$id = webseer_e2e_add_url(['result' => 0, 'downtrigger' => 3, 'lastcheck' => date('Y-m-d H:i:s', time() - 30)]);
+
+		webseer_e2e_add_self();
+
+		$fail = fn (int $ago) => webseer_e2e_exec("INSERT INTO plugin_webseer_servers_log (url_id, server, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, (SELECT id FROM plugin_webseer_servers), NOW() - INTERVAL $ago SECOND, 0, 0, '', 0, 0, 0, 0, 0, 0, 0)", [$id]);
+
+		$fail(170);
+		$fail(30);
+
+		if ($up !== null) {
+			webseer_e2e_exec("INSERT INTO plugin_webseer_urls_log (url_id, lastcheck, result, http_code, error, total_time, namelookup_time, connect_time, redirect_time, redirect_count, size_download, speed_download) VALUES (?, NOW() - INTERVAL $up SECOND, 1, 200, '', 0, 0, 0, 0, 0, 0, 0)", [$id]);
+		}
+
+		webseer_e2e_setting('path_php_binary', PHP_BINARY);
+		webseer_e2e_setting('poller_interval', '30');
+		webseer_e2e_setting('webseer_runs_1', implode(',', array_map(fn ($ago) => time() - $ago, [180, 150, 120, 90, 60, 30])));
+		webseer_e2e_script('poller_webseer.php');
+
+		expect(webseer_e2e_cell('SELECT COUNT(*) FROM plugin_webseer_servers_log WHERE url_id = ?', [$id]))->toBe(3)
+			->and(webseer_e2e_cell('SELECT triggered FROM plugin_webseer_urls WHERE id = ?', [$id]))->toBe($triggered);
+	})->with(['down all the time' => [null, 1], 'up in between' => [100, 0]]);
 
 	it('does not keep the other checks waiting for a slow one', function () {
 		// Three tries of five seconds are longer than a run of eight, and still go on when the next one has started its last check
