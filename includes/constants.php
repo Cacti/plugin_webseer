@@ -44,5 +44,9 @@ define('WEBSEER_CHECK_TRIES', 3);
 define('WEBSEER_CHECK_SPARE', 3);
 
 // the bytes read of an answer, and those kept with the service check
-define('WEBSEER_ANSWER_READ',   8388608);
+define('WEBSEER_ANSWER_READ', 8388608);
 define('WEBSEER_ANSWER_STORED', 65536);
+
+// the checks a poller makes at once, and how many of its last runs it remembers
+define('WEBSEER_CHECKS_AT_ONCE', 12);
+define('WEBSEER_RUNS_KEPT', 200);

@@ -8,6 +8,7 @@
 * issue#135: Use the HTTPS port of the proxy for a service check of an https URL
 * issue#135: Start every service check in a run, also when twelve are running already, and log the ones there was no time for
 * issue#135: Start no run while the previous one works, and end a run before the next one is due, also with a poller interval below a minute
+* issue#135: Count the runs a service was down for toward its Trigger, also those that had no time to check it, and check it first when the Trigger is reached
 * issue#135: Decide a service check that has a failed string only by that string, as the form says; until now a page without the search string was down as well
 * issue#135: Store the state of a service check before its mail is sent, keep the first 64 KB of the answer and read at most 8 MB of it
 * issue#135: Send the mail with the next service check when no recipient could be mailed

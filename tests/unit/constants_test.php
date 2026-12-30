@@ -48,3 +48,19 @@ it('defines the expected compression identifiers', function () {
 it('defines distinct notify format identifiers', function () {
 	expect(WEBSEER_FORMAT_HTML)->not->toBe(WEBSEER_FORMAT_PLAIN);
 });
+
+it('reads and keeps no more than fits in memory and in the database, and gives a check its tries', function () {
+	// The file is loaded already, so PHP notes each name as defined
+	set_error_handler(fn () => true);
+	require dirname(__DIR__, 2) . '/includes/constants.php';
+	restore_error_handler();
+
+	// max_allowed_packet is at least 1 MB, memory_limit at least 128 MB
+	expect(WEBSEER_ANSWER_STORED)->toBeLessThan(1048576)
+		->and(WEBSEER_ANSWER_READ)->toBeGreaterThan(WEBSEER_ANSWER_STORED)->toBeLessThan(32 * 1048576)
+		->and(WEBSEER_CHECK_TRIES)->toBe(3)
+		->and(WEBSEER_CHECK_SPARE)->toBeGreaterThan(0)
+		->and(WEBSEER_CHECKS_AT_ONCE)->toBe(12)
+		// The longest Trigger is 10 minutes, the shortest poller interval 10 seconds
+		->and(WEBSEER_RUNS_KEPT)->toBeGreaterThan(600 / 10);
+});

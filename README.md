@@ -64,6 +64,15 @@ Service checks are managed under **Management > Service Checks**. Grant the
 **Web Service Check Admin** realm to users who need to create or edit service
 checks, servers and proxies.
 
+## How service checks run
+
+A poller makes up to twelve checks at once, each with up to three tries, and
+ends its run before the next one is due. When many services do not answer there
+is not enough time for all checks in one run. The log says how many had none,
+and those are first in the next run. The Trigger of a service then counts the
+runs it was down for, whether or not it was checked in each of them, and a
+service whose Trigger is reached is checked before the others.
+
 ## Remote collection
 
 Additional servers can be registered on the Servers page. A registered server

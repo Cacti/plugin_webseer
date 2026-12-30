@@ -41,6 +41,7 @@ global $debug;
 
 $debug           = false;
 $url_id          = 0;
+$alert_from      = null;
 $poller_interval = read_config_option('poller_interval');
 
 if (cacti_sizeof($parms)) {
@@ -55,6 +56,10 @@ if (cacti_sizeof($parms)) {
 		switch ($arg) {
 			case '--id':
 				$url_id = (int) $value;
+
+				break;
+			case '--alert-from':
+				$alert_from = (int) $value;
 
 				break;
 			case '-d':
@@ -132,6 +137,7 @@ plugin_webseer_check_started($url_id, $url['poller_id']);
 
 $sendemail = false;
 $results   = [];
+$begin     = time();
 
 if ($url['url'] != '') {
 	$x = 0;
@@ -190,6 +196,9 @@ if ($url['url'] != '') {
 		usleep(10000);
 	}
 
+	// The service was down from the first try
+	$results['time'] = $begin;
+
 	// Do calculations for triggering
 	$pi = read_config_option('poller_interval');
 	$t  = time() - ($url['downtrigger'] * 60);
@@ -213,13 +222,17 @@ if ($url['url'] != '') {
 
 	plugin_webseer_debug('failures:' . $url['failures'] . ', triggered:' . $url['triggered'], $url);
 
-	if (strtotime($url['lastcheck']) > 0 && (($url['result'] != '' && $url['result'] != $results['result']) || $url['failures'] > 0 || $url['triggered'] == 1)) {
+	// Down for the whole Trigger, also when not every run had the time for this check
+	$alert_from = min($alert_from ?? PHP_INT_MAX, $begin + max(1, $url['downtrigger']) * 60);
+	$alert_due  = $results['result'] == 0 && $url['triggered'] == 0 && time() >= $alert_from;
+
+	if (strtotime($url['lastcheck']) > 0 && (($url['result'] != '' && $url['result'] != $results['result']) || $url['failures'] > 0 || $url['triggered'] == 1 || $alert_due)) {
 		plugin_webseer_debug('Checking for trigger', $url);
 
 		if ($results['result'] == 0) {
 			$url['failures']++;
 
-			if ($url['failures'] >= ($url['downtrigger'] * 60) / $poller_interval && $url['triggered'] == 0) {
+			if (($url['failures'] >= ($url['downtrigger'] * 60) / $poller_interval || $alert_due) && $url['triggered'] == 0) {
 				$sendemail        = true;
 				$url['triggered'] = 1;
 			}
@@ -480,38 +493,6 @@ function plugin_webseer_amimaster() {
 	}
 
 	return false;
-}
-
-/**
- * Looks up this poller's own plugin_webseer_servers.id by matching its
- * detected IP address. Called from this script's main flow to record
- * which server performed a given check in the servers log.
- *
- * @return int The matching plugin_webseer_servers.id, or 0 if this
- *             poller is not registered.
- */
-function plugin_webseer_whoami() {
-	if (function_exists('gethostname')) {
-		$hostname = gethostname();
-	} else {
-		$hostname = false;
-	}
-
-	if ($hostname === false) {
-		$hostname = php_uname('n');
-	}
-
-	$ipaddress = gethostbyname($hostname);
-	$server    = db_fetch_cell_prepared('SELECT id
-		FROM plugin_webseer_servers
-		WHERE ip = ?',
-		[$ipaddress]);
-
-	if ($server) {
-		return $server;
-	}
-
-	return 0;
 }
 
 /**

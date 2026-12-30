@@ -67,9 +67,9 @@ describe('the running checks', function () {
 	});
 
 	it('leave out those that had the time for every try', function () {
-		webseer_test_mock_db('db_fetch_cell_prepared', 'COUNT(*)', '3');
+		webseer_test_mock_db('db_fetch_assoc_prepared', 'SELECT url_id', [['url_id' => '7'], ['url_id' => '9']]);
 
-		expect(plugin_webseer_running_checks(2))->toBe(3)
+		expect(plugin_webseer_running_checks(2))->toBe([7, 9])
 			->and(webseer_test_statements()[0][0])->toStartWith('DELETE p FROM plugin_webseer_processes')
 			->and(webseer_test_statements()[0][1])->toBe([2, 3, 3]);
 	});
@@ -80,6 +80,71 @@ describe('the running checks', function () {
 		expect(plugin_webseer_lock_run(2))->toBe($free)
 			->and(webseer_test_statements()[0][1])->toBe(['webseer.2.']);
 	})->with([['1', true], ['0', false], [false, true]]);
+});
+
+describe('the turns of the checks', function () {
+	/**
+	 * A row of plugin_webseer_urls.
+	 *
+	 * @return array<string, mixed>
+	 */
+	function webseer_test_url(int $id, int $lastcheck, int $minutes = 3): array {
+		return ['id' => $id, 'lastcheck' => date('Y-m-d H:i:s', $lastcheck), 'downtrigger' => $minutes, 'timeout_trigger' => 4];
+	}
+
+	it('are remembered for the last runs', function () {
+		webseer_test_set_config_option('webseer_runs_2', '');
+
+		expect(plugin_webseer_register_run(2, 1000.9))->toBe([1000]);
+
+		webseer_test_set_config_option('webseer_runs_2', implode(',', range(1, WEBSEER_RUNS_KEPT)));
+
+		$runs = plugin_webseer_register_run(2, 1000.9);
+
+		expect($runs)->toHaveCount(WEBSEER_RUNS_KEPT)
+			->and([$runs[0], end($runs)])->toBe([2, 1000]);
+	});
+
+	it('count toward the Trigger whether or not the service was checked in them', function (int $minutes, int $interval, int $later, bool $due) {
+		$runs = range(1000, 1000 + $later * $interval, $interval);
+
+		// The check was made some seconds after its run started
+		expect(plugin_webseer_alert_due(webseer_test_url(1, 0, $minutes), 1020, $runs, $interval))->toBe($due);
+	})->with([
+		'fifth run, 30 seconds' => [3, 30, 4, false],
+		'sixth run, 30 seconds' => [3, 30, 5, true],
+		'second run, a minute'  => [3, 60, 1, false],
+		'third run, a minute'   => [3, 60, 2, true],
+		'second run, 5 minutes' => [3, 300, 1, true],
+		'10 minutes in 5 minutes' => [10, 300, 1, true],
+		'10 minutes at once'    => [10, 300, 0, false],
+	]);
+
+	it('come first once for a service that is to be reported', function () {
+		$runs = range(1000, 1150, 30);
+		$urls = [webseer_test_url(1, 1031), webseer_test_url(2, 1062), webseer_test_url(3, 1125), webseer_test_url(4, 1151), webseer_test_url(5, 1152)];
+
+		// 1 is up, 2 is not down for long enough, 3 is, 4 is to be reported and had its turn, but no mail was sent
+		$order = plugin_webseer_order_checks($urls, [2 => 1062, 3 => 1001, 4 => 1001], $runs, 30);
+
+		expect(array_column($order, 'alert_from', 'id'))->toBe([3 => 1001, 1 => null, 2 => 1242, 4 => 1001, 5 => null]);
+	});
+
+	it('are asked for with the first failure since the service was up', function () {
+		webseer_test_mock_db('db_fetch_cell_prepared', 'plugin_webseer_servers', '6');
+		webseer_test_mock_db('db_fetch_assoc_prepared', 'MIN(l.lastcheck)', [['id' => '7', 'since' => '1001']]);
+
+		expect(plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30))->toBe([7 => 1001])
+			->and(webseer_test_statements()[1][1])->toHaveCount(3)
+			->and(array_slice(webseer_test_statements()[1][1], 0, 2))->toBe([2, '6'])
+			// two turns of two runs, and twice the time of the check
+			->and(time() - webseer_test_statements()[1][1][2])->toBeGreaterThanOrEqual(150)->toBeLessThan(155);
+
+		webseer_test_mock_db('db_fetch_assoc_prepared', 'MIN(l.lastcheck)', false);
+
+		expect(plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30))->toBe([])
+			->and(plugin_webseer_down_since(2, [], 30))->toBe([]);
+	});
 });
 
 describe('the state of a check', function () {
