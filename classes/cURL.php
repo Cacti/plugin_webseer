@@ -261,7 +261,8 @@ class cURL {
 			CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_MAXREDIRS       => 4,
 			CURLOPT_TIMEOUT         => $host['timeout_trigger'] ?? 0,
-			CURLOPT_FAILONERROR     => (($host['requiresauth'] ?? '') == '' ? true : false),
+			// an error page is read when it is to be looked at: for its status 401, or for the failed search string
+			CURLOPT_FAILONERROR     => (($host['requiresauth'] ?? '') == '' && ($host['search_failed'] ?? '') == ''),
 		];
 
 		if (!empty($this->compression)) {
@@ -357,7 +358,7 @@ class cURL {
 		}
 
 		// If we have set a failed search string, then ignore the normal searches and only alert on it
-		if (($host['search_failed'] ?? '') != '' && $errnum > 0) {
+		if (($host['search_failed'] ?? '') != '') {
 			$this->debug('Processing search_failed');
 
 			if (strpos($data, $host['search_failed']) !== false) {
@@ -372,7 +373,8 @@ class cURL {
 			if (($host['search'] ?? '') != '') {
 				$found = (strpos($data, $host['search']) !== false);
 			} else {
-				$found = false;
+				// nothing to look for, so the answer itself is enough
+				$found = true;
 			}
 
 			if (!$found && ($host['search_maint'] ?? '') != '') {

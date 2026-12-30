@@ -8,8 +8,9 @@
 */
 
 /*
- * What the cURL wrapper refuses to fetch and what it writes to the debug
- * log. Both cases run without a network: a file:// URL is local.
+ * What the cURL wrapper refuses to fetch, what it writes to the debug log and
+ * when a check is up or down. Nothing leaves this host: a file:// URL is local
+ * and the web service is PHP's own server on a loopback address.
  */
 
 require_once dirname(__DIR__, 2) . '/includes/functions.php';
@@ -50,4 +51,107 @@ it('masks the proxy credentials in the debug log', function () {
 
 	expect($logged)->toContain('proxy.example.org')
 		->and($logged)->not->toContain('s3cret');
+});
+
+/**
+ * Starts the web service in tests/support/check_server.php on a free port.
+ *
+ * @param string $address The address to listen on, an IPv6 address in brackets.
+ *
+ * @return array{process: resource, port: int, log: resource}|null Null when the address is not available.
+ */
+function webseer_test_start_server(string $address): ?array {
+	// The suite fails on a warning, even a suppressed one
+	set_error_handler(fn () => true);
+	$probe = stream_socket_server("tcp://$address:0");
+	restore_error_handler();
+
+	if ($probe === false) {
+		return null;
+	}
+
+	$name = (string) stream_socket_get_name($probe, false);
+	$port = (int) substr($name, (int) strrpos($name, ':') + 1);
+
+	fclose($probe);
+
+	$process = proc_open(
+		[PHP_BINARY, '-S', "$address:$port", dirname(__DIR__) . '/support/check_server.php'],
+		[1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']],
+		$pipes
+	);
+
+	// "PHP x Development Server (http://...) started"; reads end when the server fails
+	do {
+		$line = fgets($pipes[2]);
+	} while ($line !== false && strpos($line, ') started') === false);
+
+	return $line === false ? null : ['process' => $process, 'port' => $port, 'log' => $pipes[2]];
+}
+
+/**
+ * Checks the test web service once.
+ *
+ * @param array<string, mixed> $check  Fields of the service check.
+ * @param array<string, mixed> $answer The status, body and Location to answer with.
+ *
+ * @return array{result: int, error: string, data: string}
+ */
+function webseer_test_check(array $check, array $answer = []): array {
+	$server = $GLOBALS['__webseer_check_server'];
+
+	$check += [
+		'url'             => 'http://127.0.0.1:' . $server['port'] . '/?' . http_build_query($answer),
+		'ip'              => '',
+		'search'          => '',
+		'search_maint'    => '',
+		'search_failed'   => '',
+		'requiresauth'    => '',
+		'checkcert'       => 'on',
+		'timeout_trigger' => 3,
+	];
+
+	$cc      = new cURL(false, '', WEBSEER_COMPRESSION_NONE, '', $check);
+	$results = $cc->get();
+
+	return ['result' => $results['result'], 'error' => $results['error'], 'data' => $cc->data];
+}
+
+beforeAll(function () {
+	$GLOBALS['__webseer_check_server'] = webseer_test_start_server('127.0.0.1');
+});
+
+afterAll(function () {
+	proc_terminate($GLOBALS['__webseer_check_server']['process']);
+	proc_close($GLOBALS['__webseer_check_server']['process']);
+});
+
+describe('a check of a web service', function () {
+	it('is up or down by its search strings', function (array $check, array $answer, int $result, string $error) {
+		$got = webseer_test_check($check, $answer);
+
+		expect($got['result'])->toBe($result)
+			->and($got['error'])->toBe($error);
+	})->with([
+		'search string found'                    => [['search' => 'All is well'], ['body' => 'All is well'], 1, ''],
+		'search string missing'                  => [['search' => 'All is well'], ['body' => 'Hello'], 0, 'Search string not found'],
+		'maintenance string found'               => [['search' => 'All is well', 'search_maint' => 'Back soon'], ['body' => 'Back soon'], 1, ''],
+		'no search string'                       => [[], ['body' => 'Hello'], 1, ''],
+		'no search string, only for maintenance' => [['search_maint' => 'Back soon'], ['body' => 'Hello'], 1, ''],
+		'no search string, error page'           => [[], ['status' => 500], 0, 'HTTP ERROR: The requested URL returned error: 500'],
+		'no search string, needs a login'        => [['requiresauth' => 'on'], ['status' => 401], 1, ''],
+		'no search string, needs no login'       => [['requiresauth' => 'on'], ['body' => 'Hello'], 0, 'The requested URL returned error: 200'],
+		'failed string found'                    => [['search_failed' => 'Database is down'], ['body' => 'Database is down'], 0, 'Failure Search string found!'],
+		'failed string found, search string too' => [['search' => 'Hello', 'search_failed' => 'Database is down'], ['body' => 'Hello. Database is down'], 0, 'Failure Search string found!'],
+		'failed string found on an error page'   => [['search_failed' => 'Database is down'], ['status' => 500, 'body' => 'Database is down'], 0, 'Failure Search string found!'],
+		'failed string missing'                  => [['search_failed' => 'Database is down'], ['body' => 'Hello'], 1, ''],
+		'failed string missing, search string too' => [['search' => 'All is well', 'search_failed' => 'Database is down'], ['body' => 'Hello'], 1, ''],
+	]);
+
+	it('ignores a web service that does not answer when only the failed string counts', function () {
+		$got = webseer_test_check(['url' => 'http://127.0.0.1:9/', 'search_failed' => 'Database is down']);
+
+		expect($got['result'])->toBe(1)
+			->and($got['error'])->toBe('');
+	});
 });

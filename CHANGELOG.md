@@ -1,5 +1,9 @@
 # ChangeLog
 
+--- develop ---
+
+* issue#135: Report a service check without a search string as up when the web service answers, and always look for its failed string
+
 --- 4.0.1 ---
 
 * issue#125: Show one Notify Accounts picker when editing a website
