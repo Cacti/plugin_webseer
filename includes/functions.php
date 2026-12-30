@@ -233,8 +233,9 @@ function plugin_webseer_down_since($poller_id, $urls, $interval) {
 		+ 2 * max(array_map('plugin_webseer_check_seconds', $urls));
 
 	$oldest = time() - $turns;
+	$bound  = $oldest - 60 * max(array_column($urls, 'downtrigger'));
 
-	// The plain bound lets the database use the index of a long history
+	// The plain bounds let the database use the indexes of a long history
 	$down = db_fetch_assoc_prepared('SELECT u.id, UNIX_TIMESTAMP(MIN(l.lastcheck)) AS since
 		FROM plugin_webseer_urls AS u
 		INNER JOIN plugin_webseer_servers_log AS l
@@ -251,10 +252,11 @@ function plugin_webseer_down_since($poller_id, $urls, $interval) {
 			FROM plugin_webseer_urls_log AS up
 			WHERE up.url_id = u.id
 			AND up.result = 1
+			AND up.lastcheck > FROM_UNIXTIME(?)
 			AND up.lastcheck >= l.lastcheck
 		)
 		GROUP BY u.id',
-		[$poller_id, plugin_webseer_whoami(), $oldest - 60 * max(array_column($urls, 'downtrigger')), $oldest]);
+		[$poller_id, plugin_webseer_whoami(), $bound, $oldest, $bound]);
 
 	return is_array($down) ? array_map('intval', array_column($down, 'since', 'id')) : [];
 }

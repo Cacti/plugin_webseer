@@ -136,7 +136,8 @@ describe('the turns of the checks', function () {
 		webseer_test_mock_db('db_fetch_assoc_prepared', 'MIN(l.lastcheck)', [['id' => '7', 'since' => '1001']]);
 
 		expect(plugin_webseer_down_since(2, [webseer_test_url(7, 1001)], 30))->toBe([7 => 1001])
-			->and(webseer_test_statements()[1][1])->toHaveCount(4)
+			->and(webseer_test_statements()[1][1])->toHaveCount(5)
+			->and(webseer_test_statements()[1][1][4])->toBe(webseer_test_statements()[1][1][2])
 			->and(array_slice(webseer_test_statements()[1][1], 0, 2))->toBe([2, '6'])
 			// two turns of two runs, and twice the time of the check
 			->and(time() - webseer_test_statements()[1][1][3])->toBeGreaterThanOrEqual(150)->toBeLessThan(155)
