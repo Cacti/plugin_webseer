@@ -285,13 +285,15 @@ function webseer_e2e_checked(int $id, string $table = 'plugin_webseer_urls', str
  */
 function webseer_e2e_time_zone(?int $hours): void {
 	static $zone = null;
+	static $scan = null;
 
 	$zone ??= date_default_timezone_get();
+	$scan ??= getenv('PHP_INI_SCAN_DIR');
 	$dir    = sys_get_temp_dir() . '/webseer-e2e-zone-' . getmypid();
 
 	if ($hours === null) {
 		date_default_timezone_set($zone);
-		putenv('PHP_INI_SCAN_DIR');
+		putenv('PHP_INI_SCAN_DIR' . ($scan === false ? '' : '=' . $scan));
 
 		if (is_dir($dir)) {
 			unlink($dir . '/zone.ini');
@@ -311,7 +313,7 @@ function webseer_e2e_time_zone(?int $hours): void {
 	mkdir($dir, 0700);
 	file_put_contents($dir . '/zone.ini', 'date.timezone = "' . $name . '"');
 	date_default_timezone_set($name);
-	putenv('PHP_INI_SCAN_DIR=' . PATH_SEPARATOR . $dir);
+	putenv('PHP_INI_SCAN_DIR=' . $scan . PATH_SEPARATOR . $dir);
 }
 
 function webseer_e2e_add_self(): void {
