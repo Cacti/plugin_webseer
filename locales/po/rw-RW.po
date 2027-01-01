@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cacti\n"
 "Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-09-28 16:09-0400\n"
+"POT-Creation-Date: 2026-12-30 02:52-0800\n"
 "PO-Revision-Date: 2026-11-24 19:00+0000\n"
 "Last-Translator: Thomas Vincent <balder.infuser.6n@icloud.com>\n"
 "Language-Team: Kinyarwanda\n"
@@ -723,4 +723,3 @@ msgstr "Byatewe imbarutso"
 #: webseer_servers.php
 msgid "Webseer Server History"
 msgstr "Amateka ya Seriveri ya Webseer"
-
