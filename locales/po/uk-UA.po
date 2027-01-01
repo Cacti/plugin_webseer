@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Cacti\n"
 "Report-Msgid-Bugs-To: developers@cacti.net\n"
-"POT-Creation-Date: 2026-09-28 16:09-0400\n"
+"POT-Creation-Date: 2026-12-30 02:52-0800\n"
 "PO-Revision-Date: 2026-11-25 06:55+0000\n"
 "Last-Translator: Thomas Vincent <thomasvincent@gmail.com>\n"
 "Language-Team: Ukrainian\n"
@@ -739,4 +739,3 @@ msgstr "Спрацювало"
 #: webseer_servers.php
 msgid "Webseer Server History"
 msgstr "Історія серверів WebSeer"
-
