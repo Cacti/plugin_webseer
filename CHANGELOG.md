@@ -1,5 +1,23 @@
 # ChangeLog
 
+--- develop ---
+
+* issue#135: Report a service check without a search string as up when the web service answers, and always look for its failed string
+* issue#135: Connect to the IP Address of a service check, IPv4 or IPv6, when it has one and no proxy
+* issue#135: Read every address of a DNS answer, also for an alias, and keep the history of DNS checks
+* issue#135: Use the HTTPS port of the proxy for a service check of an https URL
+* issue#135: Start every service check in a run, also when twelve are running already, and log the ones there was no time for
+* issue#135: Start no run while the previous one works, and end a run before the next one is due, also with a poller interval below a minute
+* issue#135: Count the runs a service was down for toward its Trigger, also those that had no time to check it, and check it first when the Trigger is reached
+* issue#135: Count failed checks right when PHP and the database have different time zones; until now a service was not reported down, or not as recovered for hours
+* issue#135: Leave a service up or down as it was, with an error that says so, when its answer is longer than 8 MB and the part that is read lacks the search string
+* issue#135: Decide a service check that has a failed string only by that string, as the form says; until now a page without the search string was down as well
+* issue#135: Store the state of a service check before its mail is sent, keep the first 64 KB of the answer and read at most 8 MB of it
+* issue#135: Send the mail with the next service check when no recipient could be mailed
+* issue#135: Find the maintenance string on an error page, such as one with the status 503
+* issue#135: Use the Time Out for DNS checks, and give each service check the time for all its tries
+* issue#135: Leave the user name and password of a URL out of mails and the debug log
+
 --- 4.0.1 ---
 
 * issue#125: Show one Notify Accounts picker when editing a website

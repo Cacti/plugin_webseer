@@ -255,13 +255,13 @@ class cURL {
 		$options = [
 			CURLOPT_HEADER          => true,
 			CURLOPT_USERAGENT       => $this->user_agent,
-			CURLOPT_RETURNTRANSFER  => true,
 			CURLOPT_FOLLOWLOCATION  => true,
 			CURLOPT_PROTOCOLS       => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
 			CURLOPT_MAXREDIRS       => 4,
 			CURLOPT_TIMEOUT         => $host['timeout_trigger'] ?? 0,
-			CURLOPT_FAILONERROR     => (($host['requiresauth'] ?? '') == '' ? true : false),
+			// an error page is read when it is to be looked at: for its status 401, or for the failed or maintenance search string
+			CURLOPT_FAILONERROR     => (($host['requiresauth'] ?? '') == '' && ($host['search_failed'] ?? '') == '' && ($host['search_maint'] ?? '') == ''),
 		];
 
 		if (!empty($this->compression)) {
@@ -307,6 +307,20 @@ class cURL {
 			$proxy_opts = [];
 		}
 
+		// Connect to the check's own address instead of the one DNS gives for
+		// the host of its URL. This holds for every port of that host, so also
+		// after a redirect from http to https. A proxy finds the host itself.
+		$ip       = trim($host['ip'] ?? '');
+		$url_host = parse_url($url, PHP_URL_HOST);
+
+		if ($ip != '' && $this->proxy_hostname == '' && is_string($url_host)) {
+			if (strpos($ip, ':') !== false && $ip[0] != '[') {
+				$ip = '[' . $ip . ']';
+			}
+
+			$options[CURLOPT_CONNECT_TO] = [$url_host . '::' . $ip . ':'];
+		}
+
 		// Verify the certificate by default; only skip verification when
 		// the host explicitly opted out via an unchecked 'checkcert' field.
 		// A missing 'checkcert' key (malformed/legacy row) also verifies.
@@ -331,15 +345,26 @@ class cURL {
 		$this->debug('cURL options: ' . $this->debug_options($options));
 		curl_setopt_array($process,$options);
 
-		$data = curl_exec($process);
-		$data = is_string($data) ? $data : '';
+		// The rest of a longer answer is not read
+		$data = '';
+		$cut  = false;
+
+		curl_setopt($process, CURLOPT_WRITEFUNCTION, function ($process, $part) use (&$data, &$cut) {
+			$cut   = strlen($data) + strlen($part) > WEBSEER_ANSWER_READ;
+			$data .= substr($part, 0, WEBSEER_ANSWER_READ - strlen($data));
+
+			return $cut ? 0 : strlen($part);
+		});
+
+		curl_exec($process);
 
 		$this->data = str_replace(["'", '\\'], [''], $data);
 
 		$this->results['options']                = curl_getinfo($process);
 		$this->results['options']['compression'] = $this->compression;
 
-		$errnum = curl_errno($process);
+		// Ending the answer there is not an error
+		$errnum = $cut ? 0 : curl_errno($process);
 
 		$this->debug('cURL errno: ' . $errnum);
 
@@ -357,11 +382,13 @@ class cURL {
 		}
 
 		// If we have set a failed search string, then ignore the normal searches and only alert on it
-		if (($host['search_failed'] ?? '') != '' && $errnum > 0) {
+		if (($host['search_failed'] ?? '') != '') {
 			$this->debug('Processing search_failed');
 
 			if (strpos($data, $host['search_failed']) !== false) {
 				$this->results['error'] = 'Failure Search string found!';
+			} elseif ($cut) {
+				$this->answer_cut();
 			} else {
 				$this->results['error']  = '';
 				$this->results['result'] = 1;
@@ -369,10 +396,17 @@ class cURL {
 		} elseif ($errnum == 0) {
 			$this->debug('Processing search');
 
-			if (($host['search'] ?? '') != '') {
+			$http_code = (int) $this->results['options']['http_code'];
+			$refused   = $http_code >= 400 && ($host['requiresauth'] ?? '') == '';
+
+			if ($refused) {
+				// an error page is only good for the maintenance string
+				$found = false;
+			} elseif (($host['search'] ?? '') != '') {
 				$found = (strpos($data, $host['search']) !== false);
 			} else {
-				$found = false;
+				// nothing to look for, so the answer itself is enough
+				$found = true;
 			}
 
 			if (!$found && ($host['search_maint'] ?? '') != '') {
@@ -380,10 +414,12 @@ class cURL {
 				$found = (strpos($data, $host['search_maint']) !== false);
 			}
 
-			if (!$found) {
+			if (!$found && $cut && !$refused) {
+				$this->answer_cut();
+			} elseif (!$found) {
 				$this->debug('Processing search not found');
 
-				$this->results['error'] = 'Search string not found';
+				$this->results['error'] = $refused ? 'HTTP ERROR: The requested URL returned error: ' . $http_code : 'Search string not found';
 			} else {
 				$this->debug('Processing search found');
 
@@ -404,5 +440,16 @@ class cURL {
 		}
 
 		return $this->results;
+	}
+
+	/**
+	 * Notes that the text to look for can be in the part of the answer that
+	 * was not read, so the check tells neither up nor down. Called from get().
+	 *
+	 * @return void
+	 */
+	function answer_cut() {
+		$this->results['cut']   = true;
+		$this->results['error'] = 'The answer is longer than ' . (WEBSEER_ANSWER_READ / 1048576) . ' MB, and the text to look for is not in the part that was read';
 	}
 }

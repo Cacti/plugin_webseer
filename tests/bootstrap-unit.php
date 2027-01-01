@@ -104,11 +104,24 @@ function webseer_test_mock_db($fn, $match, $result) {
 function webseer_test_reset_db_mocks() {
 	$GLOBALS['__test_db_fixtures']    = [];
 	$GLOBALS['__test_db_calls']       = [];
+	$GLOBALS['__test_db_affected_rows'] = 0;
 	$GLOBALS['__test_config_options'] = [];
 	$GLOBALS['__test_request']        = [];
 	$GLOBALS['__test_hook_calls']     = [];
 	$GLOBALS['__test_realm_calls']    = [];
 	$GLOBALS['__test_replicate_out_table_calls'] = [];
+}
+
+/**
+ * The address of a web service on this machine that a test starts itself.
+ *
+ * @param string $host   Its host, with the port when it has one.
+ * @param string $scheme How it is asked.
+ *
+ * @return string The URL of its first page.
+ */
+function webseer_test_address($host, $scheme = 'http') {
+	return $scheme . '://' . $host . '/';
 }
 
 /**
@@ -148,6 +161,12 @@ function webseer_test_db_result($fn, $sql, $params, $default) {
 if (!function_exists('db_execute')) {
 	function db_execute($sql) {
 		return webseer_test_db_result('db_execute', $sql, [], true);
+	}
+}
+
+if (!function_exists('db_affected_rows')) {
+	function db_affected_rows() {
+		return $GLOBALS['__test_db_affected_rows'] ?? 0;
 	}
 }
 

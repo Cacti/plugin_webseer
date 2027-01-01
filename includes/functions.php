@@ -41,6 +41,435 @@ function plugin_webseer_is_http_url($url) {
 }
 
 /**
+ * Hides the user name and password of the URLs in a text, for mails and the
+ * log.
+ *
+ * @param string $text The text.
+ *
+ * @return string The text with *** for each login.
+ */
+function plugin_webseer_hide_logins($text) {
+	return (string) preg_replace('~(https?://)[^/?#\s]*@~i', '$1***@', (string) $text);
+}
+
+/**
+ * The longest time a service check takes: each try can use the whole Time
+ * Out.
+ *
+ * @param array<string, mixed> $url The plugin_webseer_urls row.
+ *
+ * @return int The seconds.
+ */
+function plugin_webseer_check_seconds($url) {
+	return WEBSEER_CHECK_TRIES * max(1, (int) ($url['timeout_trigger'] ?? 4)) + WEBSEER_CHECK_SPARE;
+}
+
+/**
+ * The time by which a run ends, so that it is over before Cacti starts the
+ * next one.
+ *
+ * @param float $start    When the run started.
+ * @param int   $interval The poller interval in seconds.
+ *
+ * @return float The time.
+ */
+function plugin_webseer_run_end($start, $interval) {
+	return $start + max(5, min(55, $interval - 2));
+}
+
+/**
+ * The time by which the last service checks of a run have to start, so that
+ * they end with the run.
+ *
+ * @param float $start         When the run started.
+ * @param int   $interval      The poller interval in seconds.
+ * @param int   $check_seconds The longest time the check takes.
+ *
+ * @return float The time. A check that can take longer still starts in the
+ *               first half of the run, and goes on after it.
+ */
+function plugin_webseer_last_start($start, $interval, $check_seconds) {
+	$run = plugin_webseer_run_end($start, $interval) - $start;
+
+	return $start + max($run - $check_seconds, $run / 2);
+}
+
+/**
+ * Registers a service check as running, before its process is started, so
+ * that it is counted at once.
+ *
+ * @param int $url_id    The plugin_webseer_urls.id.
+ * @param int $poller_id The poller it runs on.
+ *
+ * @return void
+ */
+function plugin_webseer_register_check($url_id, $poller_id) {
+	db_execute_prepared('INSERT INTO plugin_webseer_processes
+		(url_id, poller_id, pid, time)
+		VALUES (?, ?, 0, NOW())',
+		[$url_id, $poller_id]);
+}
+
+/**
+ * Puts the process of a service check in the row its poller registered, or
+ * in a new one when it was started by hand.
+ *
+ * @param int $url_id    The plugin_webseer_urls.id.
+ * @param int $poller_id The poller it runs on.
+ *
+ * @return void
+ */
+function plugin_webseer_check_started($url_id, $poller_id) {
+	db_execute_prepared('UPDATE plugin_webseer_processes
+		SET pid = ?, time = NOW()
+		WHERE url_id = ?
+		AND poller_id = ?
+		AND pid = 0',
+		[getmypid(), $url_id, $poller_id]);
+
+	if (db_affected_rows() < 1) {
+		db_execute_prepared('INSERT INTO plugin_webseer_processes
+			(url_id, poller_id, pid, time)
+			VALUES (?, ?, ?, NOW())',
+			[$url_id, $poller_id, getmypid()]);
+	}
+}
+
+/**
+ * Removes a service check from the running ones: that of this process, and
+ * one its poller registered.
+ *
+ * @param int $url_id The plugin_webseer_urls.id.
+ *
+ * @return void
+ */
+function plugin_webseer_check_ended($url_id) {
+	db_execute_prepared('DELETE FROM plugin_webseer_processes
+		WHERE url_id = ?
+		AND pid IN (0, ?)',
+		[$url_id, getmypid()]);
+}
+
+/**
+ * Finds the service checks of a poller that are running. One that is
+ * registered for longer than it can take has ended without a word and is
+ * removed first.
+ *
+ * @param int $poller_id The poller the checks run on.
+ *
+ * @return int[] The plugin_webseer_urls.id of each.
+ */
+function plugin_webseer_running_checks($poller_id) {
+	db_execute_prepared('DELETE p
+		FROM plugin_webseer_processes AS p
+		LEFT JOIN plugin_webseer_urls AS u
+		ON u.id = p.url_id
+		WHERE p.poller_id = ?
+		AND p.time < FROM_UNIXTIME(UNIX_TIMESTAMP() - ? * GREATEST(IFNULL(u.timeout_trigger, 4), 1) - ?)',
+		[$poller_id, WEBSEER_CHECK_TRIES, WEBSEER_CHECK_SPARE]);
+
+	$running = db_fetch_assoc_prepared('SELECT url_id
+		FROM plugin_webseer_processes
+		WHERE poller_id = ?',
+		[$poller_id]);
+
+	return is_array($running) ? array_map('intval', array_column($running, 'url_id')) : [];
+}
+
+/**
+ * Adds a run to the last ones of this poller. They tell how many runs a
+ * service was down for, also when it had no turn in each of them.
+ *
+ * @param int   $poller_id The poller.
+ * @param float $start     When the run started.
+ *
+ * @return int[] The times at which the last runs started, this one included.
+ */
+function plugin_webseer_register_run($poller_id, $start) {
+	$runs = array_map('intval', array_filter(explode(',', (string) read_config_option('webseer_runs_' . $poller_id, true))));
+	$runs = array_slice(array_merge($runs, [(int) $start]), -WEBSEER_RUNS_KEPT);
+
+	set_config_option('webseer_runs_' . $poller_id, implode(',', $runs));
+
+	return $runs;
+}
+
+/**
+ * Looks up this poller's own plugin_webseer_servers.id by matching its
+ * detected IP address. Called from webseer_process.php to record which
+ * server performed a given check in the servers log, and to find these
+ * records again.
+ *
+ * @return int The matching plugin_webseer_servers.id, or 0 if this
+ *             poller is not registered.
+ */
+function plugin_webseer_whoami() {
+	$ipaddress = gethostbyname(gethostname() ?: php_uname('n'));
+	$server    = db_fetch_cell_prepared('SELECT id
+		FROM plugin_webseer_servers
+		WHERE ip = ?',
+		[$ipaddress]);
+
+	return $server ? $server : 0;
+}
+
+/**
+ * Finds the services that were down at their last check and have not been
+ * reported, with the first failed check since they were last up.
+ *
+ * @param int                              $poller_id The poller the checks run on.
+ * @param array<int, array<string, mixed>> $urls      Its plugin_webseer_urls rows.
+ * @param int                              $interval  The poller interval in seconds.
+ *
+ * @return array<int, int> The time of that check for each plugin_webseer_urls.id.
+ */
+function plugin_webseer_down_since($poller_id, $urls, $interval) {
+	if (!cacti_sizeof($urls)) {
+		return [];
+	}
+
+	// Older failures say nothing about this outage, as every check has two turns in this time
+	$turns = 2 * ((int) ceil(cacti_sizeof($urls) / WEBSEER_CHECKS_AT_ONCE) + 1) * $interval
+		+ 2 * max(array_map('plugin_webseer_check_seconds', $urls));
+
+	$oldest = time() - $turns;
+	$params = [$poller_id, plugin_webseer_stored_since($oldest - 60 * max(array_column($urls, 'downtrigger')))];
+
+	$failures = db_fetch_assoc_prepared('SELECT l.url_id, l.lastcheck
+		FROM plugin_webseer_urls AS u
+		INNER JOIN plugin_webseer_servers_log AS l
+		ON l.url_id = u.id
+		WHERE u.poller_id = ?
+		AND u.enabled = "on"
+		AND u.result = 0
+		AND u.triggered = 0
+		AND l.lastcheck > ?
+		AND l.server = ?',
+		array_merge($params, [plugin_webseer_whoami()]));
+
+	if (!cacti_sizeof($failures)) {
+		return [];
+	}
+
+	$answers = db_fetch_assoc_prepared('SELECT l.url_id, l.lastcheck
+		FROM plugin_webseer_urls AS u
+		INNER JOIN plugin_webseer_urls_log AS l
+		ON l.url_id = u.id
+		WHERE u.poller_id = ?
+		AND u.enabled = "on"
+		AND u.result = 0
+		AND u.triggered = 0
+		AND l.lastcheck > ?
+		AND l.result = 1',
+		$params);
+
+	$after = [];
+
+	foreach ($urls as $url) {
+		$after[$url['id']] = $oldest - $url['downtrigger'] * 60;
+	}
+
+	foreach (is_array($answers) ? $answers : [] as $row) {
+		$after[$row['url_id']] = max($after[$row['url_id']] ?? 0, plugin_webseer_stored_time($row['lastcheck']));
+	}
+
+	$since = [];
+
+	foreach ($failures as $row) {
+		$time = plugin_webseer_stored_time($row['lastcheck']);
+
+		if (isset($after[$row['url_id']]) && $time > $after[$row['url_id']]) {
+			$since[$row['url_id']] = min($since[$row['url_id']] ?? $time, $time);
+		}
+	}
+
+	return $since;
+}
+
+/**
+ * Counts the failed checks of a service since a time. This server compares
+ * its own ones in the time zone it stored them in. Those of another server
+ * are compared by the database, as their time zone is not known here.
+ *
+ * @param int $url_id The plugin_webseer_urls.id.
+ * @param int $since  Older ones do not count.
+ *
+ * @return int The number of failed checks.
+ */
+function plugin_webseer_count_failures($url_id, $since) {
+	$server = plugin_webseer_whoami();
+
+	$own = db_fetch_assoc_prepared('SELECT lastcheck
+		FROM plugin_webseer_servers_log
+		WHERE url_id = ?
+		AND server = ?
+		AND lastcheck > ?',
+		[$url_id, $server, plugin_webseer_stored_since($since)]);
+
+	$others = db_fetch_cell_prepared('SELECT COUNT(url_id)
+		FROM plugin_webseer_servers_log
+		WHERE url_id = ?
+		AND server != ?
+		AND UNIX_TIMESTAMP(lastcheck) > ?',
+		[$url_id, $server, $since]);
+
+	$own = array_filter(is_array($own) ? $own : [], fn ($row) => plugin_webseer_stored_time($row['lastcheck']) > $since);
+
+	return cacti_sizeof($own) + (int) $others;
+}
+
+/**
+ * The time of a check as this server stored it, in the time zone of PHP. The
+ * database can have another one, so UNIX_TIMESTAMP() does not tell it. In the
+ * hour that repeats when daylight saving ends it is the last one that is not
+ * in the future.
+ *
+ * @param string $stored The lastcheck of a check this server made.
+ *
+ * @return int The Unix time, 0 for a service that was never checked.
+ */
+function plugin_webseer_stored_time($stored) {
+	$time = (int) strtotime($stored);
+
+	if (date('Y-m-d H:i:s', $time + 3600) === $stored && $time + 3600 <= time()) {
+		$time += 3600;
+	}
+
+	return max(0, $time);
+}
+
+/**
+ * A time as the database compares it with the lastcheck of the checks this
+ * server made. It is an hour early, so none is missed when daylight saving
+ * ends; plugin_webseer_stored_time() then tells which ones count.
+ *
+ * @param int $time The Unix time.
+ *
+ * @return string The bound for lastcheck.
+ */
+function plugin_webseer_stored_since($time) {
+	return date('Y-m-d H:i:s', $time - 3600);
+}
+
+/**
+ * Whether a service that is still down has to be reported in this run: the
+ * Trigger is reached when it was down for as many runs as fit in it. The
+ * runs count, not the checks, as a service has no turn in each run when many
+ * of them do not answer.
+ *
+ * @param array<string, mixed> $url      The plugin_webseer_urls row.
+ * @param int                  $since    Its first failed check.
+ * @param int[]                $runs     The times at which the last runs started.
+ * @param int                  $interval The poller interval in seconds.
+ *
+ * @return bool True when the next failed check is to be reported.
+ */
+function plugin_webseer_alert_due($url, $since, $runs, $interval) {
+	$later = array_filter($runs, fn ($run) => $run > $since);
+
+	return cacti_sizeof($later) + 1 >= $url['downtrigger'] * 60 / $interval;
+}
+
+/**
+ * Puts the services first that are to be reported if they are still down, so
+ * that they are not reported later because of the others. Each of them goes
+ * first until it had one check, whatever came of its mail.
+ *
+ * @param array<int, array<string, mixed>> $urls     The plugin_webseer_urls rows, in the order of their turns.
+ * @param array<int, int>                  $since    The first failed check of those that are down.
+ * @param int[]                            $runs     The times at which the last runs started.
+ * @param int                              $interval The poller interval in seconds.
+ *
+ * @return array<int, array<string, mixed>> The rows, each with alert_from: the
+ *                                          time from which a failed check is reported, or null.
+ */
+function plugin_webseer_order_checks($urls, $since, $runs, $interval) {
+	$first = [];
+	$other = [];
+
+	foreach ($urls as $url) {
+		$url['alert_from'] = null;
+
+		if (!isset($since[$url['id']])) {
+			$other[] = $url;
+
+			continue;
+		}
+
+		$down   = $since[$url['id']];
+		$before = array_filter($runs, fn ($run) => $run <= plugin_webseer_stored_time($url['lastcheck']));
+
+		if (plugin_webseer_alert_due($url, $down, $runs, $interval)) {
+			$url['alert_from'] = $down;
+
+			if (!plugin_webseer_alert_due($url, $down, $before, $interval)) {
+				$first[] = $url;
+
+				continue;
+			}
+		} else {
+			$url['alert_from'] = $down + $url['downtrigger'] * 60;
+		}
+
+		$other[] = $url;
+	}
+
+	return array_merge($first, $other);
+}
+
+/**
+ * Takes the lock that keeps a run from starting while the previous one of
+ * the same poller works. The database gives it back when the script ends.
+ *
+ * @param int $poller_id The poller.
+ *
+ * @return bool False when a run works already.
+ */
+function plugin_webseer_lock_run($poller_id) {
+	$lock = db_fetch_cell_prepared('SELECT GET_LOCK(LEFT(CONCAT(?, DATABASE()), 64), 0)', ['webseer.' . $poller_id . '.']);
+
+	return (string) $lock !== '0';
+}
+
+/**
+ * Writes the state of a service check. When the database does not take the
+ * answer of the web service, the state is written without it.
+ *
+ * @param array<string, mixed> $url     The plugin_webseer_urls row with the
+ *                                      new triggered and failures.
+ * @param array<string, mixed> $results The result of the check.
+ *
+ * @return bool True when the state is written.
+ */
+function plugin_webseer_save_state($url, $results) {
+	$options = $results['options'];
+	$answer  = mb_strcut((string) ($results['data'] ?? ''), 0, WEBSEER_ANSWER_STORED, 'UTF-8');
+
+	foreach (array_unique([$answer, '']) as $data) {
+		$saved = db_execute_prepared('UPDATE plugin_webseer_urls
+			SET result = ?, triggered = ?, failures = ?,
+			lastcheck = ?, error = ?, http_code = ?, total_time = ?, namelookup_time = ?,
+			connect_time = ?, redirect_time = ?, redirect_count = ?, speed_download = ?,
+			size_download = ?, debug = ?
+			WHERE id = ?',
+			[$results['result'], $url['triggered'], $url['failures'], date('Y-m-d H:i:s', $results['time']),
+				$results['error'], $options['http_code'], $options['total_time'],
+				$options['namelookup_time'], $options['connect_time'],
+				$options['redirect_time'], $options['redirect_count'],
+				$options['speed_download'], $options['size_download'],
+				$data, $url['id']
+			]
+		);
+
+		if ($saved) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
  * Reports whether a server's address and callback URL are acceptable: the
  * address must be an IP address and the URL either empty or http(s).
  * Called from webseer_servers.php's form_save() and remote.php before a
@@ -420,6 +849,7 @@ function plugin_webseer_check_dns($host) {
 		$results                               = [];
 		$results['result']                     = 0;
 		$results['options']['http_code']       = 0;
+		$results['options']['compression']     = WEBSEER_COMPRESSION_NONE;
 		$results['error']                      = '';
 		$results['options']['total_time']      = 0;
 		$results['options']['namelookup_time'] = 0;
@@ -431,7 +861,7 @@ function plugin_webseer_check_dns($host) {
 		$results['time']                       = time();
 
 		$s                                  = microtime(true);
-		$a                                  = new mxlookup($host['search'], $host['url']);
+		$a                                  = new mxlookup($host['search'], $host['url'], (int) ($host['timeout_trigger'] ?? 4));
 		$t                                  = microtime(true) - $s;
 		$results['options']['connect_time'] = $results['options']['total_time'] = $results['options']['namelookup_time'] = round($t, 4);
 
@@ -780,6 +1210,6 @@ function plugin_webseer_debug($message = '', $host = []) {
 		$spacer  = (empty($host['id']) || empty($host['debug_type'])) ? '' : ' ';
 		$host_id = (empty($host['id'])) ? '' : $host['id'];
 		$host_dt = (empty($host['debug_type'])) ? '' : $host['debug_type'];
-		cacti_log('DEBUG: ' . $prefix . $host_dt . $spacer . $host_id . $suffix . trim($message), true, 'WEBSEER');
+		cacti_log('DEBUG: ' . $prefix . $host_dt . $spacer . $host_id . $suffix . trim(plugin_webseer_hide_logins($message)), true, 'WEBSEER');
 	}
 }
